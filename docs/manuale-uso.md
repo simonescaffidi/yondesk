@@ -95,6 +95,7 @@ Su iPhone e iPad l'app funziona come operatore; la condivisione dello schermo de
 | Su macOS l'operatore vede ma non controlla | Manca il permesso *Accessibilità*. |
 | L'AppImage non parte su Linux | Installa `libfuse2` e rendi eseguibile il file. |
 | Android non avvia la condivisione | Nella finestra di sistema scegli *Tutto lo schermo*; se rifiuti, l'operatore vede "non può condividere lo schermo". |
+| Dal telefono vedo "Assistito nel browser" e il mouse non comanda il computer | L'assistito usa la pagina demo nel browser, che per sicurezza non permette di comandare il computer: si vede lo schermo e si indica col cursore. Per il controllo completo l'assistito installa l'app Yondesk. |
 | Reti aziendali o mobili che bloccano il collegamento diretto | Nessuna azione: la sessione passa in automatico dal relay di Yondesk, sempre cifrata da un capo all'altro. Può risultare un po' meno fluida. |
 | Password errata ripetuta → blocco | Attendere qualche minuto e riprovare. |
 
