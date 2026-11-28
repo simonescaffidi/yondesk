@@ -28,6 +28,7 @@ class _SessionPageState extends State<SessionPage> {
   String _myId = '';
   String _sessionId = '';
   String _mode = 'view';
+  String _hostPlatform = ''; // 'web' = assistito nel browser: il controllo del computer non è possibile
   bool _live = false; // sessione in corso
   bool _hasVideo = false;
   bool _ended = false;
@@ -66,6 +67,7 @@ class _SessionPageState extends State<SessionPage> {
         if (mounted) setState(() { _myId = '${m['id']}'; _status = 'In attesa dell\'operatore…'; });
         break;
       case 'pending':
+        _hostPlatform = '${m['platform'] ?? ''}';
         _set('In attesa di conferma sul dispositivo remoto…');
         break;
       case 'incoming':
@@ -175,7 +177,17 @@ class _SessionPageState extends State<SessionPage> {
     peer.onChannelOpen = (label) { if (label == 'ctrl' && mounted) setState(() => _ctrlOpen = true); };
     peer.onClosed = () => _finish('Sessione terminata');
     peer.init(_ice); // i messaggi in arrivo restano in coda finché non è pronto
-    if (mounted) setState(() { _live = true; _status = _mode == 'control' ? 'Controllo attivo' : 'Sola visione'; });
+    final String stato;
+    if (_mode != 'control') {
+      stato = 'Sola visione';
+    } else if (_hostPlatform == 'web') {
+      stato = 'Assistito nel browser: vedi lo schermo e indichi col cursore, per comandare il computer serve l\'app Yondesk';
+    } else {
+      stato = 'Controllo attivo';
+    }
+    if (mounted) {
+      setState(() { _live = true; _status = stato; });
+    }
   }
 
   void _send(Map<String, dynamic> ev) { if (_canControl) _peer?.send('ctrl', ev); }

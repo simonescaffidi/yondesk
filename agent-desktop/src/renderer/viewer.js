@@ -12,6 +12,7 @@
   let sig, ice, peer = null, ctrl = null, sessionId = '', bound = false;
   const mods = { ctrl: false, alt: false, shift: false, meta: false };
 
+  let hostPlatform = ''; // 'web' = assistito nel browser: il controllo del computer non è possibile
   function setStatus(t) { $('#status').textContent = t; }
 
   // Mappa tasti speciali del browser -> nomi Key di nut-js (lato host)
@@ -78,7 +79,7 @@
     sig = new TA.Signal((u.protocol === 'https:' ? 'wss://' : 'ws://') + u.host + '/ws');
 
     sig.on('open', () => { setStatus('Connessione al dispositivo…'); sig.send({ type: 'connect', target: String(target.id), password: target.pass, name: target.name || 'Operatore' }); });
-    sig.on('pending', () => setStatus('In attesa di conferma sul dispositivo remoto…'));
+    sig.on('pending', (m) => { hostPlatform = (m && m.platform) || ''; setStatus('In attesa di conferma sul dispositivo remoto…'); });
     sig.on('accepted', (m) => { sessionId = m.sessionId; buildPeer(m.mode); });
     sig.on('rejected', (m) => { setStatus({ auth: 'Password errata', busy: 'Dispositivo occupato in un\'altra sessione', capture: 'Il dispositivo remoto non può condividere lo schermo' }[m.reason] || 'Richiesta rifiutata'); });
     sig.on('error', (m) => setStatus({ offline: 'Dispositivo non in linea', blocked: 'Troppi tentativi, riprova più tardi', self: 'ID non valido' }[m.code] || 'Errore di connessione'));
@@ -92,7 +93,9 @@
     peer.on('channel', (ch) => { if (ch.label === 'ctrl') ctrl = ch; }); // i canali li apre l'host
     peer.on('track', (stream) => { v.srcObject = stream; $('#ph').style.display = 'none'; v.play().catch(() => {}); v.focus(); });
     peer.on('closed', () => end('Sessione terminata'));
-    setStatus(mode === 'control' ? 'Controllo attivo' : 'Sola visione');
+    setStatus(mode !== 'control' ? 'Sola visione' : hostPlatform === 'web'
+      ? 'Assistito nel browser: vedi lo schermo e indichi col cursore, per comandare il computer serve l\'app Yondesk'
+      : 'Controllo attivo');
     if (!bound) { bound = true; bindInput(); }
   }
 
