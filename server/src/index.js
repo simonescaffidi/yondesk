@@ -67,26 +67,29 @@ app.get('/api/health', (req, res) => res.json({ ok: true, ...stats() }));
 let relCache = { at: 0, data: null };
 async function getReleases() {
   const repo = process.env.GITHUB_REPO || 'simonescaffidi/yondesk';
-  const base = { repo, latest: `https://github.com/${repo}/releases/latest`, tag: null, assets: {}, ids: {} };
+  const base = { repo, latest: `https://github.com/${repo}/releases/latest`, tag: null, assets: {}, ids: {}, urls: {} };
   const fresh = relCache.data && (Date.now() - relCache.at) < 10 * 60 * 1000;
   if (fresh) return relCache.data;
   try {
     const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'yondesk-site' };
     if (process.env.GITHUB_TOKEN) headers.Authorization = 'Bearer ' + process.env.GITHUB_TOKEN;
-    const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers });
+    // Desktop e mobile escono con release separate: per ogni file prendo la release più recente che lo contiene.
+    const r = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=10`, { headers });
     if (r.ok) {
-      const j = await r.json();
-      base.tag = j.tag_name || null;
-      (j.assets || []).forEach(a => {
+      const list = (await r.json()).filter(x => !x.draft && !x.prerelease);
+      base.tag = (list[0] && list[0].tag_name) || null;
+      list.forEach(j => (j.assets || []).forEach(a => {
         const n = (a.name || '').toLowerCase(), u = a.browser_download_url, id = a.id;
-        if (n.includes('portable') && n.endsWith('.exe')) { base.assets.win = u; base.ids['win-portable'] = id; }
-        else if (n.endsWith('.exe')) { base.assets.win_setup = u; base.ids['win-setup'] = id; }
-        else if (n.endsWith('.dmg') && n.includes('arm64')) { base.assets.mac_arm64 = u; base.ids['mac-arm64'] = id; }
-        else if (n.endsWith('.dmg')) { base.assets.mac_x64 = u; base.ids['mac-x64'] = id; }
-        else if (n.endsWith('.appimage')) { base.assets.linux = u; base.ids['linux-appimage'] = id; }
-        else if (n.endsWith('.deb')) { base.assets.linux_deb = u; base.ids['linux-deb'] = id; }
-        else if (n.endsWith('.apk')) { base.assets.android = u; base.ids['android'] = id; }
-      });
+        let k = null, key = null;
+        if (n.includes('portable') && n.endsWith('.exe')) { k = 'win'; key = 'win-portable'; }
+        else if (n.endsWith('.exe')) { k = 'win_setup'; key = 'win-setup'; }
+        else if (n.endsWith('.dmg') && n.includes('arm64')) { k = 'mac_arm64'; key = 'mac-arm64'; }
+        else if (n.endsWith('.dmg')) { k = 'mac_x64'; key = 'mac-x64'; }
+        else if (n.endsWith('.appimage')) { k = 'linux'; key = 'linux-appimage'; }
+        else if (n.endsWith('.deb')) { k = 'linux_deb'; key = 'linux-deb'; }
+        else if (n.endsWith('.apk')) { k = 'android'; key = 'android'; }
+        if (k && !base.assets[k]) { base.assets[k] = u; base.ids[key] = id; base.urls[key] = u; }
+      }));
       relCache = { at: Date.now(), data: base }; // cache solo i successi
     } else {
       relCache = { at: Date.now() - 9 * 60 * 1000, data: base }; // riprova tra ~1 min
@@ -125,8 +128,10 @@ app.get('/dl/:key', async (req, res) => {
   if (!DL_KEYS.includes(key)) return res.status(404).send('Download non trovato');
   const repo = process.env.GITHUB_REPO || 'simonescaffidi/yondesk';
   if (!process.env.GITHUB_TOKEN) {
-    // Senza token: redirect diretto al file della release (funziona con repo pubblico).
-    return res.redirect(302, `https://github.com/${repo}/releases/latest/download/${DL_FILES[key]}`);
+    // Senza token (repo pubblico): redirect al file nella release più recente che lo contiene.
+    const rel = await getReleases().catch(() => null);
+    const u = rel && rel.urls && rel.urls[key];
+    return res.redirect(302, u || `https://github.com/${repo}/releases/latest/download/${DL_FILES[key]}`);
   }
   try {
     const rel = await getReleases();
