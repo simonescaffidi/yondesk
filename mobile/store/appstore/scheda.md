@@ -83,3 +83,5 @@ PRIVACY
 ## Stato
 
 - 21/11/2026: build 1.1.1 (11) caricata dal workflow `iOS su TestFlight`, scheda compilata, versione inviata in revisione (stato `WAITING_FOR_REVIEW`). Disponibile in tutti i paesi tranne la Cina continentale, che richiede dichiarazioni aggiuntive. Rilascio automatico dopo l'approvazione.
+- 21/11/2026: Apple chiede informazioni (Guideline 2.1): video su dispositivo fisico, scopo, istruzioni, servizi esterni, differenze regionali.
+- 28/11/2026: versione portata a 1.1.2 con build 12 (fix stato "Assistito nel browser"), allegato `yondesk-review-iphone.mp4` (registrazione su iPhone), risposte alle 6 domande nelle note per il revisore, reinviata in verifica (`WAITING_FOR_REVIEW`).

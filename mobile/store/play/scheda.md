@@ -69,3 +69,7 @@ IT consultants, help desks, and anyone who needs to help a relative or a colleag
 - **Sicurezza dei dati**: nessun dato raccolto o condiviso con terzi; i dati in transito sono cifrati. L'identificativo del dispositivo generato dall'app serve solo a instradare la sessione e non è associato a una persona.
 - **Servizio in primo piano (FOREGROUND_SERVICE_MEDIA_PROJECTION)**: usato solo mentre l'utente condivide lo schermo dopo aver accettato la richiesta dell'operatore e la finestra di sistema di Android; la notifica resta visibile e la condivisione si chiude con Termina. Video dimostrativo: https://yondesk.com/video/condivisione-android.mp4 (ID e password, finestra di sistema di Android, condivisione attiva con barra rossa, chiusura), composto dalle istantanee della prova su emulatore.
 - **App di notizie, salute, finanza, governo**: no.
+
+## Stato
+
+- 28/11/2026: app creata (ID 4973909520356269836), dichiarazioni compilate (classificazione IARC 12+/PEGI supervisione genitori per la condivisione schermo tra utenti, sicurezza dati: solo ID dispositivo trattato temporaneamente, stato commerciante), scheda italiana con grafiche, servizio in primo piano dichiarato con il video. Release di produzione 12 (1.1.2) in 178 paesi inviata in revisione.
