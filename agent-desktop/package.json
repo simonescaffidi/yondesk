@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/unattended-hash.test.js test/book.test.js",
     "dist": "electron-builder --config electron-builder.config.js --publish never",
     "dist:win": "electron-builder --config electron-builder.config.js --win --publish never",
     "dist:mac": "electron-builder --config electron-builder.config.js --mac --publish never",

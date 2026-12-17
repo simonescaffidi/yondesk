@@ -464,7 +464,8 @@ async function main() {
       await closeViewer(v);
       await waitFor(async () => (await hostStatus(host)) === 'In linea', 'assistito in linea');
       // la password salvata non deve mai finire in chiaro nei dati dell'app
-      const raw = await op.app.evaluate(({ app }) => require('fs').readFileSync(require('path').join(app.getPath('userData'), 'yondesk.json'), 'utf8'));
+      const userData = await op.app.evaluate(({ app }) => app.getPath('userData'));
+      const raw = fs.readFileSync(path.join(userData, 'yondesk.json'), 'utf8');
       if (raw.includes('segretaE2E9')) throw new Error('password in chiaro nel file della rubrica');
       return 'password salvata cifrata e usata per collegarsi';
     });
