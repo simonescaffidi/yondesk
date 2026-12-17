@@ -1,6 +1,6 @@
 {
   "name": "yondesk-agent",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Yondesk agent desktop (Windows, macOS, Linux)",
   "main": "src/main.js",
   "author": "Simone Scaffidi Domianello <info@simonescaffidi.it>",
@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/unattended-hash.test.js",
+    "test": "node --test test/*.test.js",
     "dist": "electron-builder --config electron-builder.config.js --publish never",
     "dist:win": "electron-builder --config electron-builder.config.js --win --publish never",
     "dist:mac": "electron-builder --config electron-builder.config.js --mac --publish never",

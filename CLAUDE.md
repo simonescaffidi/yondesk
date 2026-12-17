@@ -16,6 +16,8 @@
   `agent-desktop/test/e2e/run.js` (desktop), `web.js` (client web + interoperabilità), `mobile/tool/e2e_*.sh` (mobile).
   Il workflow `Test app` li esegue su Windows, macOS, Linux, emulatore Android e simulatore iOS; le release partono solo
   se è verde per lo stesso commit. Non dichiarare "funziona" un'app senza averla provata in una sessione reale.
+- Trasferimento file (protocollo v2 in `server/public/js/yondesk.js`, copiato identico in `agent-desktop/src/renderer/yondesk.js`): offer → blocchi binari (256 KB se `maxMessageSize` lo consente, altrimenti 64 KB) → eof; il destinatario conferma con `ack` ogni MB e `done`. Mai più di 8 MB non confermati. L'app desktop scrive su disco in Download/Yondesk (`.part` rinominato a fine file). Il canale `file` lo apre l'assistito. Test: `server/test/filetransfer.test.js` + e2e.
+- Rubrica dispositivi (app desktop): solo locale (electron-store, `src/book.js`), password cifrate con `safeStorage` e mai esportate; stato in linea via messaggio `presence` del signaling (max 300 ID, una richiesta ogni 3 s).
 - Protocollo WebRTC: è sempre l'assistito ad aprire video e canali dati e a fare l'offerta; l'operatore risponde soltanto.
   Sull'assistito l'ordine è cattura → peer → `accept` → offerta. Vale per desktop, web e mobile.
 - `mobile/android` e `mobile/ios` sono versionate (id `it.simonescaffidi.yondesk`): non rigenerarle con `flutter create`.

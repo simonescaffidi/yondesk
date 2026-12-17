@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src *; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
 <title>Yondesk</title>
+<link rel="stylesheet" href="./xfer.css">
 <style>
   :root{--bg:#0b1020;--surface:#151d35;--line:#26304f;--txt:#eef2ff;--muted:#9fb0d6;--brand:#3b82f6;--brand2:#22d3ee;--ok:#34d399;--danger:#f87171}
   *{box-sizing:border-box;font-family:system-ui,sans-serif}
@@ -29,6 +30,24 @@
   .tabs{display:flex;gap:.3rem;background:#05070f;border:1px solid var(--line);border-radius:10px;padding:.3rem;margin-bottom:1rem}
   .tab{flex:1;border:none;background:transparent;color:var(--muted);font-weight:600;padding:.5rem;border-radius:7px;cursor:pointer}
   .tab.on{background:var(--brand);color:#06121f}
+  .bk-tools{display:flex;gap:.4rem;margin-bottom:.6rem}
+  .bk-tools input{font:500 .9rem system-ui;padding:.5rem}
+  .bk-group{font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:.7rem 0 .3rem}
+  .bk{display:flex;align-items:center;gap:.5rem;padding:.45rem .5rem;border:1px solid var(--line);border-radius:9px;background:#05070f;margin-bottom:.35rem}
+  .bk .on-dot{width:8px;height:8px;border-radius:50%;background:#4b5677;flex:none}
+  .bk .on-dot.on{background:var(--ok)}
+  .bk .meta{flex:1;min-width:0}
+  .bk .nm{font-weight:650;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bk .sub{font:500 .75rem ui-monospace,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bk button{padding:.3rem .5rem;font-size:.8rem}
+  .bk button.go{background:var(--brand);border-color:var(--brand);color:#06121f}
+  .bk-empty{color:var(--muted);font-size:.85rem;text-align:center;padding:.8rem}
+  .bk-foot{display:flex;gap:.4rem;justify-content:flex-end;margin-top:.5rem}
+  .bk-foot button{font-size:.78rem;padding:.35rem .6rem}
+  #bk-dlg input,#bk-dlg textarea{font:500 .95rem system-ui;margin-bottom:.6rem}
+  #bk-dlg textarea{width:100%;min-height:60px;padding:.5rem;border-radius:8px;border:1px solid var(--line);background:#05070f;color:var(--txt)}
+  .chk{display:flex;gap:.5rem;align-items:center;font-size:.85rem;margin:.2rem 0 .6rem}
+  .chk input{width:auto}
 </style>
 </head>
 <body>
@@ -46,9 +65,21 @@
     <div style="height:.7rem"></div>
     <label>Password</label>
     <input id="op-pass" type="password" placeholder="password">
-    <div style="height:.9rem"></div>
+    <div class="chk" style="margin-top:.6rem"><input type="checkbox" id="op-save"><span>Salva in rubrica</span></div>
     <button class="primary" id="op-connect" style="width:100%">Connetti</button>
     <p class="muted" style="margin-top:.7rem">Si aprirà una finestra con lo schermo remoto. Il controllo parte solo se l'altro utente lo consente.</p>
+  </div>
+
+  <div class="card" id="bk-card">
+    <label>Rubrica dispositivi</label>
+    <div class="bk-tools"><input id="bk-q" placeholder="Cerca per nome, cliente, ID, note"><button id="bk-add" title="Aggiungi dispositivo">＋</button></div>
+    <div id="bk-list"></div>
+    <div class="bk-foot"><button id="bk-import">Importa</button><button id="bk-export">Esporta</button></div>
+  </div>
+
+  <div class="card" id="rc-card" style="display:none">
+    <label>Recenti</label>
+    <div id="rc-list"></div>
   </div>
 </div>
 
@@ -82,6 +113,13 @@
   </div>
 </div>
 
+<div class="card" id="xfer-card" style="display:none">
+  <label>File</label>
+  <div class="row"><button id="xfer-send" style="flex:1">📁 Invia file all'operatore</button><input type="file" id="xfer-input" multiple hidden></div>
+  <p class="muted">Puoi anche trascinare i file in questa finestra. Quelli ricevuti vanno in Download/Yondesk.</p>
+  <div class="xfers" id="xfer-list"></div>
+</div>
+
 <button class="danger" id="stop" style="width:100%;display:none">Termina sessione</button>
 </div><!-- /pane-host -->
 
@@ -95,7 +133,22 @@
   </div>
 </dialog>
 
+<dialog id="bk-dlg">
+  <h3 style="margin-top:0" id="bk-title">Dispositivo</h3>
+  <label>Nome</label><input id="bk-name" placeholder="PC reception">
+  <label>ID</label><input id="bk-id" inputmode="numeric" placeholder="123 456 789">
+  <label>Cliente o gruppo</label><input id="bk-group" list="bk-groups" placeholder="Studio Rossi"><datalist id="bk-groups"></datalist>
+  <label>Note</label><textarea id="bk-notes" placeholder="Windows 11, stampante in rete…"></textarea>
+  <label>Password (facoltativa)</label><input id="bk-pass" type="password" placeholder="per l'accesso non presidiato" autocomplete="off">
+  <div class="chk" id="bk-clear-row" style="display:none"><input type="checkbox" id="bk-clear"><span>Elimina la password salvata</span></div>
+  <p class="muted" id="bk-pass-note">Cifrata con la chiave del sistema operativo e salvata solo su questo computer.</p>
+  <p class="muted" id="bk-err" style="color:var(--danger)"></p>
+  <div class="consent-row"><button id="bk-cancel">Annulla</button><button class="primary" id="bk-ok">Salva</button></div>
+</dialog>
+
 <script src="./yondesk.js"></script>
+<script src="./xfer-ui.js"></script>
+<script src="./book-ui.js"></script>
 <script src="./agent.js"></script>
 </body>
 </html>

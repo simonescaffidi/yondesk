@@ -20,5 +20,23 @@ contextBridge.exposeInMainWorld('agent', {
   onSessionInfo: (cb) => ipcRenderer.on('session-info', (e, info) => cb(info)),
   // operatore / finestra viewer
   openViewer: (target) => ipcRenderer.invoke('open-viewer', target),
-  onViewerTarget: (cb) => ipcRenderer.on('viewer-target', (e, t) => cb(t))
+  onViewerTarget: (cb) => ipcRenderer.on('viewer-target', (e, t) => cb(t)),
+  // rubrica dei dispositivi
+  book: {
+    list: () => ipcRenderer.invoke('book-list'),
+    save: (entry) => ipcRenderer.invoke('book-save', entry),
+    remove: (key) => ipcRenderer.invoke('book-delete', key),
+    pass: (key) => ipcRenderer.invoke('book-pass', key),
+    used: (id, name) => ipcRenderer.invoke('book-used', id, name),
+    exportFile: () => ipcRenderer.invoke('book-export'),
+    importFile: () => ipcRenderer.invoke('book-import')
+  },
+  // file ricevuti: scritti su disco a blocchi dal main process
+  xfer: {
+    open: (meta) => ipcRenderer.invoke('xfer-open', meta),
+    write: (handle, data) => ipcRenderer.invoke('xfer-write', handle, data),
+    close: (handle) => ipcRenderer.invoke('xfer-close', handle),
+    abort: (handle) => ipcRenderer.invoke('xfer-abort', handle),
+    show: (p) => ipcRenderer.invoke('xfer-show', p)
+  }
 });

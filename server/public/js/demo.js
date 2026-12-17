@@ -79,7 +79,7 @@
     // l'host apre i canali dati: l'operatore risponde soltanto (niente offerte incrociate)
     peer.createChannel('ctrl', { ordered: true });
     peer.createChannel('chat', { ordered: true });
-    fileTx = new TA.FileTransfer(peer.createChannel('file', { ordered: true }));
+    fileTx = new TA.FileTransfer(peer.createChannel('file', { ordered: true }), { maxMessageSize: () => peer && peer.maxMessageSize() });
     bindFileTx();
     sig.send({ type: 'accept', sessionId: sessionId, mode: mode });
     await peer.addStream(localStream, $('#quality') ? $('#quality').value : 'balanced');
@@ -114,7 +114,7 @@
     });
     p.on('channel', function (ch) {
       if (ch.label === 'chat') { /* pronto */ }
-      if (ch.label === 'file' && as === 'viewer') { fileTx = new TA.FileTransfer(ch); bindFileTx(); }
+      if (ch.label === 'file' && as === 'viewer') { fileTx = new TA.FileTransfer(ch, { maxMessageSize: () => p.maxMessageSize() }); bindFileTx(); }
     });
     p.on('data:chat', function (data) { addChat(JSON.parse(data).text, 'them'); });
     p.on('data:ctrl', function (data) { handleCtrl(JSON.parse(data), as); });
