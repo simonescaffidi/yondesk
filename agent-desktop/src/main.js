@@ -8,7 +8,9 @@
  * Il controllo input (mouse/tastiera) avviene nel main process via nut-js SOLO quando
  * la sessione è in modalità "control" e il consenso è stato dato (o non presidiato abilitato).
  */
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, desktopCapturer, screen, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, desktopCapturer, screen, shell, systemPreferences, safeStorage, dialog } = require('electron');
+const fs = require('fs');
+const book = require('./book');
 const path = require('path');
 const crypto = require('crypto');
 const unattendedHash = require('./unattended-hash');
@@ -35,7 +37,7 @@ if (process.env.YONDESK_E2E) global.__yondeskNut = nut; // solo per i test autom
 
 function createMain() {
   win = new BrowserWindow({
-    width: 420, height: 640, resizable: false, title: 'Yondesk',
+    width: 440, height: 720, minWidth: 400, minHeight: 600, title: 'Yondesk',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
@@ -167,6 +169,110 @@ function ensureDeviceKey() {
   if (!k) { k = crypto.randomBytes(24).toString('hex'); store.set('deviceKey', k); }
   return k;
 }
+
+/* ---------------- IPC: rubrica dei dispositivi (operatore) ----------------
+ * Resta solo su questo PC. Le password salvate sono cifrate con la chiave del sistema operativo
+ * (Portachiavi su macOS, DPAPI su Windows, libsecret su Linux) e non escono mai in chiaro verso il renderer,
+ * tranne quando si avvia la connessione a quella voce.
+ */
+const bookGet = () => store.get('book') || [];
+const canEncrypt = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
+ipcMain.handle('book-list', () => ({ devices: book.publicView(bookGet()), recents: store.get('recents') || [], groups: book.groups(bookGet()), canSavePass: canEncrypt() }));
+ipcMain.handle('book-save', (e, entry) => {
+  const { list, entry: saved } = book.upsert(bookGet(), entry || {});
+  const i = list.findIndex(x => x.key === saved.key);
+  if (entry && entry.clearPass) list[i].pass = undefined;
+  else if (entry && typeof entry.pass === 'string' && entry.pass) {
+    if (!canEncrypt()) throw new Error('Cifratura del sistema non disponibile: password non salvata');
+    list[i].pass = safeStorage.encryptString(entry.pass.slice(0, 128)).toString('base64');
+  }
+  store.set('book', list);
+  return book.publicView([list[i]])[0];
+});
+ipcMain.handle('book-delete', (e, key) => { store.set('book', book.remove(bookGet(), String(key || ''))); return true; });
+ipcMain.handle('book-pass', (e, key) => {
+  if (!win || e.sender !== win.webContents) return '';
+  const x = bookGet().find(d => d.key === key);
+  if (!x || !x.pass || !canEncrypt()) return '';
+  try { return safeStorage.decryptString(Buffer.from(x.pass, 'base64')); } catch { return ''; }
+});
+ipcMain.handle('book-used', (e, id, name) => {
+  store.set('recents', book.pushRecent(store.get('recents') || [], id, name));
+  store.set('book', book.touch(bookGet(), id));
+  return true;
+});
+ipcMain.handle('book-export', async () => {
+  const r = await dialog.showSaveDialog(win, { title: 'Esporta rubrica', defaultPath: path.join(app.getPath('documents'), 'yondesk-rubrica.json'), filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, book.exportJson(bookGet()));
+  return r.filePath;
+});
+ipcMain.handle('book-import', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Importa rubrica', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const res = book.importJson(bookGet(), fs.readFileSync(r.filePaths[0], 'utf8'));
+  store.set('book', res.list);
+  return { added: res.added, updated: res.updated };
+});
+
+/* ---------------- IPC: file ricevuti in sessione ----------------
+ * Scritti a blocchi direttamente su disco in Download/Yondesk (file temporaneo .part, rinominato a fine
+ * trasferimento): così si ricevono anche file di molti GB senza tenerli in memoria.
+ */
+const xfers = new Map(); // handle -> { fh, part, final }
+const downloadsDir = () => path.join(process.env.YONDESK_DOWNLOADS || app.getPath('downloads'), 'Yondesk');
+function safeName(n) {
+  const base = path.basename(String(n || 'file')).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/^\.+/, '_').slice(0, 200);
+  return base || 'file';
+}
+function uniquePath(dir, name) {
+  const ext = path.extname(name), stem = name.slice(0, name.length - ext.length);
+  let p = path.join(dir, name), n = 1;
+  while (fs.existsSync(p) || fs.existsSync(p + '.part')) p = path.join(dir, `${stem} (${n++})${ext}`);
+  return p;
+}
+ipcMain.handle('xfer-open', async (e, meta) => {
+  const dir = downloadsDir();
+  await fs.promises.mkdir(dir, { recursive: true });
+  const final = uniquePath(dir, safeName(meta && meta.name));
+  const part = final + '.part';
+  const fh = await fs.promises.open(part, 'wx');
+  const handle = crypto.randomBytes(8).toString('hex');
+  xfers.set(handle, { fh, part, final, sender: e.sender.id });
+  return { handle, path: final };
+});
+ipcMain.handle('xfer-write', async (e, handle, data) => {
+  const x = xfers.get(handle);
+  if (!x || x.sender !== e.sender.id) throw new Error('trasferimento sconosciuto');
+  const buf = Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
+  await x.fh.write(buf, 0, buf.length);
+  return true;
+});
+ipcMain.handle('xfer-close', async (e, handle) => {
+  const x = xfers.get(handle);
+  if (!x || x.sender !== e.sender.id) throw new Error('trasferimento sconosciuto');
+  xfers.delete(handle);
+  await x.fh.close();
+  await fs.promises.rename(x.part, x.final);
+  return x.final;
+});
+ipcMain.handle('xfer-abort', async (e, handle) => {
+  const x = xfers.get(handle);
+  if (!x) return false;
+  xfers.delete(handle);
+  try { await x.fh.close(); } catch {}
+  try { await fs.promises.unlink(x.part); } catch {}
+  return true;
+});
+ipcMain.handle('xfer-show', (e, p) => {
+  const dir = downloadsDir();
+  if (typeof p === 'string' && path.resolve(p).startsWith(dir)) shell.showItemInFolder(p); else shell.openPath(dir);
+  return true;
+});
+// una finestra chiusa a metà ricezione non lascia file .part aperti
+app.on('web-contents-created', (ev, wc) => wc.on('destroyed', () => {
+  for (const [h, x] of xfers) if (x.sender === wc.id) { xfers.delete(h); x.fh.close().catch(() => {}); fs.promises.unlink(x.part).catch(() => {}); }
+}));
 
 /* ---------------- IPC: input injection (gated) ---------------- */
 /*

@@ -9,6 +9,7 @@
   let cfg, sig, ice, peer = null, stream = null, sessionPass = '', mode = 'view';
   let pendingReq = null;
   let accepting = null; // sessione in fase di avvio (cattura schermo in corso)
+  let xui = null; // trasferimento file della sessione in corso
 
   function setStatus(t, on) { const s = $('#status'); s.querySelector('span:last-child').textContent = t; s.classList.toggle('on', !!on); }
 
@@ -40,6 +41,7 @@
       if (accepting && (!m.sessionId || m.sessionId === accepting)) { accepting = null; return; }
       if (peer && (!m.sessionId || m.sessionId === peer.sessionId)) endSession();
     });
+    sig.on('presence', (m) => window.YondeskBook && window.YondeskBook.setOnline(m.online || []));
     sig.on('replaced', () => setStatus('Yondesk è aperto in un\'altra finestra su questo dispositivo'));
   }
 
@@ -91,11 +93,14 @@
     peer.on('data:ctrl', (data) => { if (mode === 'control') handleInput(JSON.parse(data)); });
     peer.on('closed', () => endSession());
     peer.createChannel('ctrl', { ordered: true }); // l'host apre i canali: l'operatore risponde soltanto
+    $('#xfer-list').textContent = '';
+    xui = window.YondeskXfer.attach(window.YondeskXfer.make(peer.createChannel('file', { ordered: true }), peer, () => mode === 'control'), $('#xfer-list'));
     sig.send({ type: 'accept', sessionId: m.sessionId, mode: md });
     await peer.addStream(stream, 'balanced');
 
     window.agent.sessionStart({ viewerName: m.viewerName || 'Operatore', mode: md });
     $('#stop').style.display = 'block';
+    $('#xfer-card').style.display = 'block';
     setStatus('Sessione attiva · ' + (md === 'control' ? 'controllo' : 'sola visione'), true);
   }
 
@@ -126,7 +131,9 @@
     if (peer) { peer.close(); peer = null; }
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
     window.agent.sessionEnd();
+    xui = null;
     $('#stop').style.display = 'none';
+    $('#xfer-card').style.display = 'none';
     setStatus('In linea', true);
     sessionPass = TA.genPassword(); $('#pass').value = sessionPass; register();
   }
@@ -156,13 +163,29 @@
       $('#pane-host').style.display = t.dataset.pane === 'host' ? 'block' : 'none';
       $('#pane-operator').style.display = t.dataset.pane === 'operator' ? 'block' : 'none';
     });
+    // Assistito: invio file all'operatore durante la sessione (pulsante o trascinamento nella finestra)
+    $('#xfer-send').onclick = () => $('#xfer-input').click();
+    $('#xfer-input').onchange = (e) => { if (xui) xui.send([...e.target.files]); e.target.value = ''; };
+    window.addEventListener('dragover', (e) => { if (xui) e.preventDefault(); });
+    window.addEventListener('drop', (e) => { if (!xui || !e.dataTransfer) return; e.preventDefault(); xui.send([...e.dataTransfer.files]); });
+
     // Operatore: apre la finestra viewer dedicata
-    $('#op-connect').onclick = () => {
+    const connectTo = (id, pass, name) => {
+      window.agent.openViewer({ id, pass, name: cfg ? cfg.name : 'Operatore' });
+      window.agent.book.used(id, name || '').then(() => window.YondeskBook && window.YondeskBook.refresh());
+    };
+    $('#op-connect').onclick = async () => {
       const id = $('#op-id').value.replace(/\D/g, '');
       const pass = $('#op-pass').value.trim();
       if (id.length < 6 || !pass) { $('#op-connect').textContent = 'Inserisci ID e password'; setTimeout(() => $('#op-connect').textContent = 'Connetti', 1500); return; }
-      window.agent.openViewer({ id, pass, name: cfg ? cfg.name : 'Operatore' });
+      if ($('#op-save').checked) { $('#op-save').checked = false; window.YondeskBook.edit({ id }); }
+      connectTo(id, pass);
     };
+    window.YondeskBook.init({
+      connect: connectTo,
+      fill: (id) => { $('#op-id').value = TA.formatId(id); $('#op-pass').value = ''; $('#op-pass').focus(); },
+      presence: (ids) => { if (sig) sig.send({ type: 'presence', ids }); }
+    });
 
     $('#perm-screen-btn').onclick = () => window.agent.openPermission('screen');
     $('#perm-acc-btn').onclick = () => window.agent.openPermission('accessibility');
