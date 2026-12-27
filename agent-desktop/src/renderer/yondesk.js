@@ -8,8 +8,6 @@
 (function (global) {
   'use strict';
 
-  const CHUNK = 16 * 1024;
-
   function genPassword(len = 8) {
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
     const a = new Uint32Array(len);
@@ -62,41 +60,191 @@
     catch { return { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }; }
   }
 
-  /* ---------------- Trasferimento file su data channel ---------------- */
+  /* ---------------- Trasferimento file su data channel ----------------
+   * Protocollo v2, pensato anche per file di molti GB:
+   *  - mittente: {t:'offer', id, name, size, mime} → blocchi binari da 64 KB → {t:'eof', id}
+   *  - destinatario: {t:'ack', id, n} ogni MB scritto, {t:'done', id} a file chiuso, {t:'cancel', id} per annullare
+   * Il mittente non ha mai più di WINDOW byte non confermati in viaggio: il destinatario scrive su disco
+   * (app desktop) o in un Blob (browser) senza accumulare in memoria. Un file alla volta, gli altri in coda.
+   */
+  const FCHUNK = 64 * 1024;        // sempre accettato da ogni implementazione WebRTC
+  const FCHUNK_MAX = 256 * 1024;   // usato se la connessione negozia messaggi più grandi (Chrome, Electron)
+  const WINDOW = 8 * 1024 * 1024;
+  const ACK_EVERY = 1024 * 1024;
+
+  // Destinazione predefinita: Blob in memoria (nei browser i Blob grandi finiscono su disco)
+  function memorySink(meta) {
+    const parts = [];
+    return {
+      write: async (buf) => { parts.push(buf); },
+      close: async () => ({ blob: new Blob(parts, { type: meta.mime || 'application/octet-stream' }) }),
+      abort: async () => { parts.length = 0; }
+    };
+  }
+
   class FileTransfer extends Emitter {
-    constructor(channel) {
+    constructor(channel, opts) {
       super();
-      this.ch = channel; this.ch.binaryType = 'arraybuffer'; this.incoming = null;
+      opts = opts || {};
+      this.ch = channel; this.ch.binaryType = 'arraybuffer';
+      this.sinkFactory = opts.sink || memorySink;
+      this.maxMsg = opts.maxMessageSize; // numero o funzione: la dimensione si conosce solo a connessione stabilita
+      this.queue = []; this.out = null; this.incoming = null; this.busy = false;
       this.ch.onmessage = (e) => this._onMessage(e.data);
+      const lost = () => this._abortAll('channel');
+      if (this.ch.addEventListener) this.ch.addEventListener('close', lost); else this.ch.onclose = lost;
     }
-    async send(file) {
-      const id = genKey().slice(0, 8);
-      this.ch.send(JSON.stringify({ t: 'start', id, name: file.name, size: file.size, mime: file.type }));
-      let offset = 0;
-      while (offset < file.size) {
-        if (this.ch.bufferedAmount > 1024 * 1024)
-          await new Promise(r => { this.ch.bufferedAmountLowThreshold = 256 * 1024; this.ch.onbufferedamountlow = r; });
-        const slice = await file.slice(offset, offset + CHUNK).arrayBuffer();
-        this.ch.send(slice); offset += slice.byteLength;
-        this.emit('progress', { id, name: file.name, sent: offset, size: file.size, dir: 'out' });
-      }
-      this.ch.send(JSON.stringify({ t: 'end', id }));
-      this.emit('sent', { id, name: file.name });
+
+    /* Mette in coda un file (File o Blob con .name). Risolve a invio confermato. */
+    send(file) {
+      const id = genKey().slice(0, 10);
+      const job = { id, file, name: file.name || 'file', size: file.size };
+      const p = new Promise((res, rej) => { job.res = res; job.rej = rej; });
+      p.catch(() => {});
+      this.queue.push(job);
+      this.emit('queued', { id, name: job.name, size: job.size, dir: 'out' });
+      this._pump();
+      return id;
     }
-    _onMessage(data) {
-      if (typeof data === 'string') {
-        const m = JSON.parse(data);
-        if (m.t === 'start') this.incoming = { ...m, parts: [], received: 0 };
-        else if (m.t === 'end' && this.incoming) {
-          const blob = new Blob(this.incoming.parts, { type: this.incoming.mime || 'application/octet-stream' });
-          this.emit('file', { name: this.incoming.name, size: this.incoming.size, blob });
-          this.incoming = null;
+
+    cancel(id) {
+      if (this.out && this.out.id === id) { this.out.cancelled = true; this.out.reason = 'local'; this._msg({ t: 'cancel', id }); this._wake(); return; }
+      const i = this.queue.findIndex(j => j.id === id);
+      if (i >= 0) { const [j] = this.queue.splice(i, 1); this.emit('cancelled', { id, name: j.name, dir: 'out' }); return; }
+      if (this.incoming && this.incoming.id === id) { this._msg({ t: 'cancel', id }); this._abortIn('local'); }
+    }
+
+    _msg(o) { try { if (this.ch.readyState === 'open') this.ch.send(JSON.stringify(o)); } catch {} }
+    _wake() { if (this.out && this.out.wake) { const w = this.out.wake; this.out.wake = null; w(); } }
+
+    async _pump() {
+      if (this.busy) return;
+      this.busy = true;
+      while (this.queue.length) {
+        const job = this.queue.shift();
+        try { await this._sendOne(job); job.res(); }
+        catch (e) {
+          let reason = (e && e.message) || 'error';
+          if (reason === 'cancelled' && this.out && this.out.reason) reason = this.out.reason; // motivo indicato dal destinatario
+          this.emit(reason === 'error' ? 'error' : 'cancelled', { id: job.id, name: job.name, dir: 'out', reason });
+          job.rej(e);
         }
-        return;
       }
-      if (!this.incoming) return;
-      this.incoming.parts.push(data); this.incoming.received += data.byteLength;
-      this.emit('progress', { id: this.incoming.id, name: this.incoming.name, sent: this.incoming.received, size: this.incoming.size, dir: 'in' });
+      this.out = null; this.busy = false;
+    }
+
+    async _sendOne(job) {
+      const { id, file, name, size } = job;
+      const out = this.out = { id, acked: 0, done: false, cancelled: false, wake: null };
+      const wait = () => new Promise(r => { out.wake = r; });
+      const check = () => {
+        if (out.cancelled) throw new Error('cancelled');
+        if (this.ch.readyState !== 'open') throw new Error('channel');
+      };
+      check();
+      const mm = Number(typeof this.maxMsg === 'function' ? this.maxMsg() : this.maxMsg) || 0;
+      const chunk = mm >= FCHUNK_MAX ? FCHUNK_MAX : FCHUNK;
+      this._msg({ t: 'offer', v: 2, id, name, size, mime: file.type || '' });
+      const t0 = Date.now();
+      let offset = 0;
+      while (offset < size) {
+        check();
+        if (offset - out.acked >= WINDOW) { await wait(); continue; }
+        if (this.ch.bufferedAmount > 2 * 1024 * 1024) {
+          await new Promise(r => {
+            this.ch.bufferedAmountLowThreshold = 512 * 1024;
+            const prev = this.ch.onbufferedamountlow;
+            this.ch.onbufferedamountlow = () => { this.ch.onbufferedamountlow = prev || null; r(); };
+            out.wake = r;
+          });
+          continue;
+        }
+        const buf = await file.slice(offset, offset + chunk).arrayBuffer();
+        check();
+        this.ch.send(buf); offset += buf.byteLength;
+        this.emit('progress', { id, name, sent: offset, size, dir: 'out', ms: Date.now() - t0 });
+      }
+      this._msg({ t: 'eof', id });
+      while (!out.done) { check(); await wait(); }
+      this.emit('sent', { id, name, size, dir: 'out', ms: Date.now() - t0 });
+    }
+
+    _onMessage(data) {
+      if (typeof data !== 'string') return this._onChunk(data);
+      let m; try { m = JSON.parse(data); } catch { return; }
+      const out = this.out;
+      switch (m.t) {
+        case 'ack': if (out && out.id === m.id) { out.acked = Math.max(out.acked, Number(m.n) || 0); this._wake(); } break;
+        case 'done': if (out && out.id === m.id) { out.done = true; this._wake(); } break;
+        case 'cancel':
+          if (out && out.id === m.id) { out.cancelled = true; out.reason = String(m.reason || '').slice(0, 40); this._wake(); }
+          if (this.incoming && this.incoming.id === m.id) this._abortIn('remote');
+          break;
+        case 'offer': this._startIn(m); break;
+        case 'eof': this._endIn(m.id); break;
+      }
+    }
+
+    _startIn(m) {
+      if (this.incoming) this._abortIn('replaced');
+      const meta = { id: String(m.id || ''), name: String(m.name || 'file').slice(0, 255), size: Math.max(0, Number(m.size) || 0), mime: String(m.mime || '') };
+      const inc = this.incoming = { ...meta, received: 0, written: 0, lastAck: 0, t0: Date.now(), failed: false, sink: null };
+      inc.chain = Promise.resolve().then(() => this.sinkFactory(meta)).then(s => { inc.sink = s; });
+      inc.chain.catch(e => this._failIn(inc, e));
+      this.emit('incoming', { ...meta, dir: 'in' });
+    }
+
+    _onChunk(buf) {
+      const inc = this.incoming;
+      if (!inc || inc.failed) return;
+      inc.received += buf.byteLength;
+      this.emit('progress', { id: inc.id, name: inc.name, sent: inc.received, size: inc.size, dir: 'in', ms: Date.now() - inc.t0 });
+      inc.chain = inc.chain.then(async () => {
+        if (inc.failed || inc !== this.incoming) return;
+        await inc.sink.write(buf);
+        inc.written += buf.byteLength;
+        if (inc.written - inc.lastAck >= ACK_EVERY) { inc.lastAck = inc.written; this._msg({ t: 'ack', id: inc.id, n: inc.written }); }
+      });
+      inc.chain.catch(e => this._failIn(inc, e));
+    }
+
+    _endIn(id) {
+      const inc = this.incoming;
+      if (!inc || inc.id !== id) return;
+      inc.chain = inc.chain.then(async () => {
+        if (inc.failed || inc !== this.incoming) return;
+        if (inc.written !== inc.size) throw new Error('size');
+        const res = (await inc.sink.close()) || {};
+        this.incoming = null;
+        this._msg({ t: 'ack', id, n: inc.written });
+        this._msg({ t: 'done', id });
+        this.emit('file', { id, name: inc.name, size: inc.size, ms: Date.now() - inc.t0, dir: 'in', ...res });
+      });
+      inc.chain.catch(e => this._failIn(inc, e));
+    }
+
+    _failIn(inc, e) {
+      if (inc.failed) return;
+      inc.failed = true;
+      const reason = e && e.code === 'denied' ? 'denied' : 'write';
+      this._msg({ t: 'cancel', id: inc.id, reason });
+      if (inc.sink) Promise.resolve(inc.sink.abort()).catch(() => {});
+      if (this.incoming === inc) this.incoming = null;
+      this.emit(reason === 'denied' ? 'cancelled' : 'error', { id: inc.id, name: inc.name, dir: 'in', reason: reason === 'denied' ? 'denied' : (e && e.message) || 'write' });
+    }
+
+    _abortIn(reason) {
+      const inc = this.incoming;
+      if (!inc) return;
+      inc.failed = true; this.incoming = null;
+      inc.chain.then(() => inc.sink && inc.sink.abort()).catch(() => {});
+      this.emit('cancelled', { id: inc.id, name: inc.name, dir: 'in', reason });
+    }
+
+    _abortAll(reason) {
+      if (this.out) { this.out.cancelled = true; this._wake(); }
+      this.queue.splice(0).forEach(j => { this.emit('cancelled', { id: j.id, name: j.name, dir: 'out', reason }); j.rej(new Error('cancelled')); });
+      this._abortIn(reason);
     }
   }
 
@@ -138,6 +286,8 @@
       };
     }
     createChannel(label, opts) { const ch = this.pc.createDataChannel(label, opts); this._bind(ch); return ch; }
+    // dimensione massima di un messaggio sui canali dati, negoziata con l'altro lato (0 se non nota)
+    maxMessageSize() { try { return (this.pc.sctp && this.pc.sctp.maxMessageSize) || 0; } catch { return 0; } }
     _bind(ch) {
       this.channels[ch.label] = ch;
       let announced = false;
@@ -174,7 +324,7 @@
   }
 
   global.Yondesk = {
-    Signal, Peer, FileTransfer, iceConfig,
+    Signal, Peer, FileTransfer, memorySink, iceConfig,
     genPassword, genKey, formatId, safeEqual, QUALITY
   };
 })(typeof window !== 'undefined' ? window : globalThis);

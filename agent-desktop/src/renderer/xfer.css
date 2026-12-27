@@ -1,0 +1,12 @@
+.xfers{display:flex;flex-direction:column;gap:.45rem}
+.xf{background:#05070f;border:1px solid #26304f;border-radius:9px;padding:.5rem .6rem;font-size:.8rem;color:#eef2ff}
+.xf-top{display:flex;gap:.4rem;align-items:baseline}
+.xf-dir{color:#22d3ee;font-weight:800}
+.xf-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.xf-size{color:#9fb0d6;white-space:nowrap}
+.xf-bar{height:5px;background:#1b2544;border-radius:3px;margin:.35rem 0;overflow:hidden}
+.xf-bar i{display:block;height:100%;width:0;background:#3b82f6;transition:width .15s}
+.xf[data-state=ok] .xf-bar i{background:#34d399}
+.xf[data-state=ko] .xf-bar i{background:#f87171}
+.xf-bot{display:flex;justify-content:space-between;align-items:center;gap:.4rem;color:#9fb0d6}
+.xf-act button{font-size:.75rem;padding:.2rem .5rem;border:1px solid #26304f;background:#1b2544;color:#eef2ff;border-radius:6px;cursor:pointer}

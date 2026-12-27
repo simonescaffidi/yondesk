@@ -64,3 +64,22 @@ test('host inesistente -> errore offline', async (t) => {
   viewer.close();
   await new Promise((r) => server.close(r));
 });
+
+test('presenza per la rubrica: solo gli ID in linea, con limite di frequenza', async () => {
+  await new Promise((r) => server.listen(0, r));
+  const url = `ws://localhost:${server.address().port}/ws`;
+  const host = await connect(url);
+  const op = await connect(url);
+  host.send(JSON.stringify({ type: 'register', name: 'PC', platform: 'linux', deviceKey: 'p'.repeat(20) }));
+  const reg = await next(host);
+  op.send(JSON.stringify({ type: 'presence', ids: [reg.id, '100000001', 'abc'] }));
+  const pr = await next(op);
+  assert.equal(pr.type, 'presence');
+  assert.deepEqual(pr.online, [reg.id]);
+  // seconda richiesta subito dopo: ignorata
+  op.send(JSON.stringify({ type: 'presence', ids: [reg.id] }));
+  const r2 = await Promise.race([next(op), new Promise(r => setTimeout(() => r(null), 300))]);
+  assert.equal(r2, null);
+  host.close(); op.close();
+  await new Promise((r) => server.close(r));
+});

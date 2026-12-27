@@ -129,16 +129,21 @@ async function main() {
         const w = await page(browser, base);
         await webConnect(w, id, pass);
         await waitFor(() => desk.panel.evaluate(() => document.querySelector('#consent').open), 'consenso sull\'app desktop');
-        await desk.panel.click('#c-view');
+        await desk.panel.click('#c-ctrl'); // con il controllo l'assistito accetta anche i file dell'operatore
         let fake = false;
         try { await waitFor(async () => /Sessione attiva/.test(await T.hostStatus(desk)), 'sessione attiva', 15000); }
         catch { fake = true; }
         if (fake) throw new Error('cattura schermo non disponibile in questo ambiente');
         const v = await webVideo(w);
+        // file dal browser all'app desktop: stesso protocollo, scritto su disco dall'app
+        const f = T.makeFile('dal-browser.bin', 8);
+        await w.setInputFiles('#file-input', f.path);
+        const got = await T.waitReceived(desk.downloads, 'dal-browser.bin', f.size, 60000);
+        if (await T.shaFile(got) !== f.sha) throw new Error('file dal browser diverso');
         await w.click('#btn-hangup');
         await waitFor(async () => (await T.hostStatus(desk)) === 'In linea', 'app desktop di nuovo in linea');
         await w.context().close();
-        return `${v.w}x${v.h}, ${v.frames} frame`;
+        return `${v.w}x${v.h}, ${v.frames} frame, file da 8 MB ricevuto integro dall'app`;
       }, { optional: process.platform === 'darwin' });
       await check('operatore con app desktop → assistito dal browser: video', async () => {
         const h2 = await page(browser, base);
@@ -147,9 +152,21 @@ async function main() {
         await waitFor(() => h2.evaluate(() => document.querySelector('#consent').classList.contains('show')), 'consenso nel browser');
         await h2.click('#c-allow-view');
         const s = await T.waitVideo(v);
+        // file dall'app desktop al browser
+        const f = T.makeFile('verso-browser.bin', 4);
+        await waitFor(() => v.evaluate(() => !document.querySelector('#sendfile').disabled), 'invio file attivo');
+        await v.setInputFiles('#fileinput', f.path);
+        const got = await waitFor(() => h2.evaluate(async () => {
+          const a = [...document.querySelectorAll('#chatlog .msg.them a')].find(x => x.download === 'verso-browser.bin');
+          if (!a) return null;
+          const b = await (await fetch(a.href)).arrayBuffer();
+          const d = await crypto.subtle.digest('SHA-256', b);
+          return { size: b.byteLength, sha: [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, '0')).join('') };
+        }), 'file ricevuto nel browser', 60000);
+        if (got.size !== f.size || got.sha !== f.sha) throw new Error('file nel browser diverso');
         await T.closeViewer(v);
         await h2.context().close();
-        return `${s.w}x${s.h}, ${s.frames} frame`;
+        return `${s.w}x${s.h}, ${s.frames} frame, file da 4 MB ricevuto integro nel browser`;
       });
     }
     await check('web: nessun errore JavaScript', async () => {

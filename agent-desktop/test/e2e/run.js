@@ -71,10 +71,11 @@ async function startServer(port, dataDir) {
 
 async function launchApp(label, serverUrl) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), `yondesk-${label}-`));
+  const downloads = fs.mkdtempSync(path.join(os.tmpdir(), `yondesk-dl-${label}-`));
   const args = [`--user-data-dir=${userData}`];
   if (process.platform === 'linux') args.push('--no-sandbox');
   const opts = {
-    env: { ...process.env, YONDESK_SERVER: serverUrl, TELEASSIST_SERVER: serverUrl, YONDESK_E2E: '1' },
+    env: { ...process.env, YONDESK_SERVER: serverUrl, TELEASSIST_SERVER: serverUrl, YONDESK_E2E: '1', YONDESK_DOWNLOADS: downloads },
     timeout: 60000
   };
   if (APP_BIN) { opts.executablePath = APP_BIN; opts.args = args; }
@@ -90,7 +91,24 @@ async function launchApp(label, serverUrl) {
   app.on('window', hook);
   const panel = await waitFor(async () => app.windows().find(w => w.url().endsWith('index.html')), `finestra pannello ${label}`, 30000);
   await panel.waitForLoadState('domcontentloaded');
-  return { app, panel, logs, label };
+  return { app, panel, logs, label, downloads: path.join(downloads, 'Yondesk') };
+}
+
+/* File di prova casuale su disco e attesa del file ricevuto completo (senza .part) */
+function makeFile(name, mb) {
+  const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yondesk-src-')), name);
+  const fd = fs.openSync(p, 'w'); const h = require('crypto').createHash('sha256');
+  for (let i = 0; i < mb; i++) { const b = require('crypto').randomBytes(1024 * 1024); fs.writeSync(fd, b); h.update(b); }
+  fs.closeSync(fd);
+  return { path: p, size: mb * 1024 * 1024, sha: h.digest('hex') };
+}
+function shaFile(p) {
+  return new Promise((res, rej) => { const h = require('crypto').createHash('sha256'); fs.createReadStream(p).on('data', d => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej); });
+}
+async function waitReceived(dir, name, size, timeout) {
+  const p = path.join(dir, name);
+  await waitFor(async () => fs.existsSync(p) && fs.statSync(p).size === size, `file ${name} ricevuto in ${dir}`, timeout, 300);
+  return p;
 }
 
 const hostId = (h) => h.panel.evaluate(() => document.querySelector('#id').textContent.replace(/\D/g, ''));
@@ -309,6 +327,46 @@ async function main() {
       return `digitato "${val}" sul dispositivo remoto`;
     }, { optional: process.platform === 'darwin' });
 
+    await check('invio file grande operatore → assistito (256 MB) integro su disco', async () => {
+      const f = makeFile('grande-e2e.bin', 256);
+      await waitFor(() => viewer.evaluate(() => !document.querySelector('#sendfile').disabled), 'pulsante Invia file attivo');
+      const t0 = Date.now();
+      await viewer.setInputFiles('#fileinput', f.path);
+      const got = await waitReceived(host.downloads, 'grande-e2e.bin', f.size, 240000);
+      const ms = Date.now() - t0;
+      if (await shaFile(got) !== f.sha) throw new Error('contenuto diverso');
+      if (fs.existsSync(got + '.part')) throw new Error('file .part rimasto');
+      await waitFor(() => viewer.evaluate(() => [...document.querySelectorAll('#xlist .xf')].some(x => x.dataset.state === 'ok')), 'operatore vede "Inviato"');
+      return `${Math.round(f.size / 1048576 / (ms / 1000))} MB/s, ${(ms / 1000).toFixed(1)} s`;
+    });
+
+    await check('invio file assistito → operatore (20 MB, due file in coda)', async () => {
+      const a = makeFile('a-e2e.bin', 12), b = makeFile('b-e2e.bin', 8);
+      await waitFor(() => host.panel.evaluate(() => document.querySelector('#xfer-card').style.display === 'block'), 'riquadro file sull\'assistito');
+      await host.panel.setInputFiles('#xfer-input', [a.path, b.path]);
+      for (const f of [a, b]) {
+        const got = await waitReceived(op.downloads, path.basename(f.path), f.size, 60000);
+        if (await shaFile(got) !== f.sha) throw new Error('contenuto diverso: ' + path.basename(f.path));
+      }
+    });
+
+    await check('stesso nome ricevuto due volte: nessuna sovrascrittura', async () => {
+      const f = makeFile('grande-e2e.bin', 1);
+      await viewer.setInputFiles('#fileinput', f.path);
+      await waitReceived(host.downloads, 'grande-e2e (1).bin', f.size, 30000);
+    });
+
+    await check('trasferimento annullato: nessun file parziale', async () => {
+      const f = makeFile('annullato-e2e.bin', 400);
+      await viewer.setInputFiles('#fileinput', f.path);
+      await waitFor(() => viewer.evaluate(() => [...document.querySelectorAll('#xlist .xf')].some(x => /annullato-e2e/.test(x.textContent) && /%/.test(x.textContent))), 'trasferimento iniziato');
+      await viewer.evaluate(() => { const x = [...document.querySelectorAll('#xlist .xf')].find(x => /annullato-e2e/.test(x.textContent)); x.querySelector('.xf-act button').click(); });
+      await waitFor(() => viewer.evaluate(() => [...document.querySelectorAll('#xlist .xf')].some(x => /annullato-e2e/.test(x.textContent) && x.dataset.state === 'ko')), 'stato annullato');
+      await sleep(1500);
+      const left = fs.readdirSync(host.downloads).filter(n => n.startsWith('annullato-e2e'));
+      if (left.length) throw new Error('file rimasti: ' + left.join(', '));
+    });
+
     await check('chiusura dall\'operatore: assistito torna in linea, banner nascosto, nuova password', async () => {
       await closeViewer(viewer);
       await waitFor(async () => (await hostStatus(host)) === 'In linea', 'assistito in linea');
@@ -332,6 +390,12 @@ async function main() {
       await sleep(1200);
       const after = await cursor(host);
       if (before.x !== after.x || before.y !== after.y) throw new Error(`cursore mosso in sola visione: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+      // in sola visione l'operatore non può scrivere file sul PC dell'assistito
+      const f = makeFile('vietato-e2e.bin', 2);
+      await waitFor(() => v.evaluate(() => !document.querySelector('#sendfile').disabled), 'invio file attivo');
+      await v.setInputFiles('#fileinput', f.path);
+      await waitFor(() => v.evaluate(() => [...document.querySelectorAll('#xlist .xf')].some(x => /vietato-e2e/.test(x.textContent) && /Rifiutato/.test(x.textContent))), 'file rifiutato in sola visione');
+      if (fs.existsSync(host.downloads) && fs.readdirSync(host.downloads).some(n => n.startsWith('vietato-e2e'))) throw new Error('file scritto in sola visione');
       // chiusura dall'assistito
       await host.panel.click('#stop');
       await waitFor(async () => /terminata|Chiuso/.test(await v.evaluate(() => document.querySelector('#ph').textContent)), 'operatore avvisato della chiusura');
@@ -372,6 +436,40 @@ async function main() {
       await v2.close();
     });
 
+    await check('rubrica: salva dispositivo, stato in linea, connessione dalla rubrica', async () => {
+      await op.panel.click('.tab[data-pane="operator"]');
+      await op.panel.click('#bk-add');
+      await op.panel.fill('#bk-id', id);
+      await op.panel.fill('#bk-name', 'PC assistito E2E');
+      await op.panel.fill('#bk-group', 'Cliente prova');
+      await op.panel.fill('#bk-notes', 'creato dal test');
+      const canPass = await op.panel.evaluate(() => !document.querySelector('#bk-pass').disabled);
+      if (canPass) await op.panel.fill('#bk-pass', 'segretaE2E9');
+      await op.panel.click('#bk-ok');
+      await waitFor(() => op.panel.evaluate((i) => !!document.querySelector(`#bk-list .bk[data-id="${i}"]`), id), 'voce in rubrica');
+      await op.panel.click('.tab[data-pane="host"]'); await op.panel.click('.tab[data-pane="operator"]'); // chiede lo stato in linea
+      await waitFor(() => op.panel.evaluate((i) => !!document.querySelector(`#bk-list .bk[data-id="${i}"] .on-dot.on`), id), 'pallino in linea', 10000);
+      await op.panel.fill('#bk-q', 'cliente prova');
+      const n = await op.panel.evaluate(() => document.querySelectorAll('#bk-list .bk').length);
+      if (n !== 1) throw new Error('ricerca: ' + n + ' risultati');
+      const before = new Set(op.app.windows());
+      await op.panel.click(`#bk-list .bk[data-id="${id}"] button.go`);
+      if (!canPass) {
+        const filled = await op.panel.inputValue('#op-id');
+        if (filled.replace(/\D/g, '') !== id) throw new Error('ID non compilato');
+        return 'cifratura di sistema non disponibile qui: verificata la compilazione dell\'ID';
+      }
+      const v = await waitFor(async () => op.app.windows().find(w => !before.has(w) && w.url().endsWith('viewer.html')), 'finestra operatore dalla rubrica', 15000);
+      await waitFor(async () => /Controllo attivo/.test(await viewerStatus(v)), 'sessione dalla rubrica con password salvata', 20000);
+      await closeViewer(v);
+      await waitFor(async () => (await hostStatus(host)) === 'In linea', 'assistito in linea');
+      // la password salvata non deve mai finire in chiaro nei dati dell'app
+      const userData = await op.app.evaluate(({ app }) => app.getPath('userData'));
+      const raw = fs.readFileSync(path.join(userData, 'yondesk.json'), 'utf8');
+      if (raw.includes('segretaE2E9')) throw new Error('password in chiaro nel file della rubrica');
+      return 'password salvata cifrata e usata per collegarsi';
+    });
+
     await check('nessun errore JavaScript nelle finestre', async () => {
       const errs = [...host.logs, ...op.logs].filter(l => /PAGEERROR|Uncaught|is not defined|Cannot read/.test(l));
       if (errs.length) throw new Error(errs.slice(0, 5).join(' | '));
@@ -401,4 +499,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(e => { console.error(e); process.exit(2); });
-module.exports = { sleep, freePort, waitFor, check, startServer, launchApp, hostId, hostPass, hostStatus, openViewer, viewerStatus, waitVideo, closeViewer, results, state: () => ({ failed }), OUT };
+module.exports = { makeFile, shaFile, waitReceived, sleep, freePort, waitFor, check, startServer, launchApp, hostId, hostPass, hostStatus, openViewer, viewerStatus, waitVideo, closeViewer, results, state: () => ({ failed }), OUT };

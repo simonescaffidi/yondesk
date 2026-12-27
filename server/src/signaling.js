@@ -17,6 +17,7 @@ const FAIL_LIMIT = 5;
 const FAIL_WINDOW_MS = 10 * 60 * 1000;
 const BLOCK_MS = 10 * 60 * 1000;
 const PENDING_TIMEOUT_MS = 60 * 1000;
+const PRESENCE_MIN_MS = 3000;
 
 const hosts = new Map();      // id -> { ws, name, platform, unattended }
 const sessions = new Map();   // sessionId -> { host, viewer, hostId, accepted, timer }
@@ -182,6 +183,16 @@ function attachSignaling(server) {
         case 'ping':
           send(ws, { type: 'pong' });
           break;
+
+        // Rubrica dell'operatore: quali dei suoi dispositivi sono in linea (solo sì/no, massimo 300 ID, una richiesta ogni 3 s)
+        case 'presence': {
+          const now = Date.now();
+          if (ws.lastPresence && now - ws.lastPresence < PRESENCE_MIN_MS) return;
+          ws.lastPresence = now;
+          const ids = Array.isArray(m.ids) ? m.ids.slice(0, 300).map(x => String(x).replace(/\D/g, '')).filter(Boolean) : [];
+          send(ws, { type: 'presence', online: ids.filter(id => hosts.has(id)) });
+          break;
+        }
       }
     });
 

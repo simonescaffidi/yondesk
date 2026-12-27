@@ -9,7 +9,7 @@
   const TA = window.Yondesk;
   const $ = (s) => document.querySelector(s);
   const v = $('#v');
-  let sig, ice, peer = null, ctrl = null, sessionId = '', bound = false;
+  let sig, ice, peer = null, ctrl = null, sessionId = '', bound = false, xui = null;
   const mods = { ctrl: false, alt: false, shift: false, meta: false };
 
   let hostPlatform = ''; // 'web' = assistito nel browser: il controllo del computer non è possibile
@@ -90,7 +90,10 @@
 
   function buildPeer(mode) {
     peer = new TA.Peer(sig, sessionId, /*polite*/ false, ice);
-    peer.on('channel', (ch) => { if (ch.label === 'ctrl') ctrl = ch; }); // i canali li apre l'host
+    peer.on('channel', (ch) => { // i canali li apre l'host
+      if (ch.label === 'ctrl') ctrl = ch;
+      if (ch.label === 'file') { xui = window.YondeskXfer.attach(window.YondeskXfer.make(ch, peer), $('#xlist'), showPanel); $('#sendfile').disabled = false; }
+    });
     peer.on('track', (stream) => { v.srcObject = stream; $('#ph').style.display = 'none'; v.play().catch(() => {}); v.focus(); });
     peer.on('closed', () => end('Sessione terminata'));
     setStatus(mode !== 'control' ? 'Sola visione' : hostPlatform === 'web'
@@ -99,9 +102,15 @@
     if (!bound) { bound = true; bindInput(); }
   }
 
+  function showPanel() { $('#xpanel').style.display = 'block'; }
+  function sendFiles(files) {
+    if (!xui) { setStatus('Invio file non disponibile con questo dispositivo: serve Yondesk aggiornato sull\'altro lato'); return; }
+    if (files && files.length) { xui.send(files); showPanel(); }
+  }
+
   function end(msg) {
     if (peer) { try { peer.close(); } catch {} peer = null; }
-    ctrl = null; sessionId = '';
+    ctrl = null; sessionId = ''; xui = null; $('#sendfile').disabled = true;
     setStatus(msg || 'Chiuso');
     v.srcObject = null;
     $('#ph').style.display = 'block';
@@ -114,6 +123,17 @@
     $('#clip').onclick = async () => {
       try { const txt = await navigator.clipboard.readText(); if (txt) send({ t: 'text', text: txt }); } catch {}
     };
+    $('#sendfile').onclick = () => $('#fileinput').click();
+    $('#fileinput').onchange = (e) => { sendFiles([...e.target.files]); e.target.value = ''; };
+    $('#xtoggle').onclick = () => { const p = $('#xpanel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
+    $('#xclose').onclick = () => { $('#xpanel').style.display = 'none'; };
+    // trascina e rilascia file sullo schermo remoto
+    let dragDepth = 0;
+    const isFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    window.addEventListener('dragenter', (e) => { if (!isFiles(e)) return; e.preventDefault(); dragDepth++; if (xui) $('#drop').style.display = 'grid'; });
+    window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#drop').style.display = 'none'; } });
+    window.addEventListener('dragover', (e) => { if (isFiles(e)) e.preventDefault(); });
+    window.addEventListener('drop', (e) => { if (!isFiles(e)) return; e.preventDefault(); dragDepth = 0; $('#drop').style.display = 'none'; sendFiles([...e.dataTransfer.files]); });
     window.agent.onViewerTarget((target) => start(target));
   });
 })();

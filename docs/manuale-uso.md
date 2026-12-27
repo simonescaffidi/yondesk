@@ -28,7 +28,7 @@ L'app resta attiva nell'area di notifica (tray) anche a finestra chiusa: per ria
 1. Apri l'app, scheda **"Offri assistenza"**.
 2. Inserisci **ID** e **password** del dispositivo remoto e premi **Connetti**.
 3. Si apre una finestra con lo schermo remoto: muovi il mouse, scrivi, usa scorciatoie (es. Ctrl+C), rotella e doppio clic. Il controllo parte solo se l'altra persona lo consente; in sola visione vedi lo schermo senza poter agire.
-4. Pulsanti: **Appunti** (scrive sul PC remoto il testo che hai negli appunti), schermo intero, **Termina**.
+4. Pulsanti: **Appunti** (scrive sul PC remoto il testo che hai negli appunti), **Invia file**, **⇅** (elenco dei trasferimenti), schermo intero, **Termina**.
 
 Messaggi che puoi vedere: *Password errata*, *Dispositivo non in linea*, *Richiesta rifiutata*, *Dispositivo occupato in un'altra sessione*, *Il dispositivo remoto non può condividere lo schermo* (permesso di cattura mancante).
 
@@ -50,6 +50,27 @@ L'app non è ancora firmata, quindi **SmartScreen** può mostrare un avviso blu 
 - **macOS**: per farti assistere servono *Registrazione schermo* (per mostrare lo schermo) e *Accessibilità* (per far controllare mouse e tastiera). Se mancano, l'app mostra un riquadro giallo con i pulsanti che aprono la pagina giusta di Impostazioni → Privacy e sicurezza; dopo aver attivato *Registrazione schermo* riavvia Yondesk.
 - **Windows**: nessuna configurazione. Le finestre aperte "come amministratore" non si possono controllare da remoto se Yondesk non è avviato a sua volta come amministratore.
 - **Linux**: l'AppImage richiede `libfuse2` (su Ubuntu 22.04 e successivi: `sudo apt install libfuse2`), poi `chmod +x Yondesk.AppImage`. Il controllo di mouse e tastiera funziona nelle sessioni X11; con Wayland è disponibile la sola visione tramite la condivisione schermo del sistema.
+
+### Rubrica dispositivi (operatore)
+Nella scheda **"Offri assistenza"** la **Rubrica** conserva i dispositivi che segui, divisi per cliente o gruppo.
+1. Premi **＋** e inserisci nome, ID, cliente o gruppo, note (es. sistema operativo, stampanti) e, se vuoi, una **password**. Oppure spunta **Salva in rubrica** prima di premere **Connetti**.
+2. Cerca per nome, cliente, ID o note. Il pallino verde indica i dispositivi **in linea** in quel momento.
+3. **Connetti** apre subito la sessione se la password è salvata (utile con l'accesso non presidiato); altrimenti compila l'ID e chiede solo la password.
+4. **✎** modifica, **🗑** elimina (secondo clic per confermare). **Recenti** mostra gli ultimi dispositivi a cui ti sei collegato, con **★ Salva** per aggiungerli.
+5. **Esporta / Importa**: salva la rubrica in un file JSON (senza password) per portarla su un altro computer.
+
+La rubrica resta solo su quel computer: non viene inviata al server. Le password sono cifrate con la chiave del sistema operativo (Portachiavi su macOS, protezione dati su Windows, portachiavi del desktop su Linux); dove questa cifratura non è disponibile l'app non permette di salvarle.
+
+### Trasferimento file
+Durante una sessione con l'app desktop i file passano direttamente tra i due computer, cifrati e senza cloud, **anche di molti GB**.
+- **Operatore**: pulsante **Invia file** nella barra in alto, oppure trascina i file sullo schermo remoto.
+- **Assistito**: riquadro **File** nel pannello di Yondesk, **Invia file all'operatore** oppure trascina i file nella finestra.
+- In **sola visione** l'operatore non può inviare file al computer assistito; l'assistito può sempre inviarli all'operatore.
+- Puoi inviarne più di uno: partono uno dopo l'altro. Per ognuno vedi avanzamento e velocità e puoi **Annullare**.
+- I file ricevuti vanno nella cartella **Download/Yondesk** (se esiste già un file con lo stesso nome viene aggiunto un numero, niente sovrascritture). **Mostra nella cartella** lo apre nel Finder o in Esplora file.
+- Il file viene scritto su disco mentre arriva: un trasferimento annullato o interrotto non lascia file a metà.
+- La velocità dipende dalla connessione più lenta dei due lati; se la sessione passa dal relay è più bassa.
+- Funziona anche con il client web (pagina Demo) in entrambe le direzioni. Le app mobile per ora non inviano né ricevono file.
 
 ### Accesso non presidiato (opzionale)
 Per collegarti ai tuoi PC/server senza che nessuno accetti:
@@ -76,7 +97,7 @@ Per collegarti ai tuoi PC/server senza che nessuno accetti:
 Su iPhone e iPad l'app funziona come operatore; la condivisione dello schermo del telefono è disponibile su Android.
 
 ## Funzioni in sessione
-- **App desktop**: schermo remoto, controllo di mouse e tastiera, invio degli appunti come testo, schermo intero.
+- **App desktop**: schermo remoto, controllo di mouse e tastiera, **invio file** in entrambe le direzioni anche di grandi dimensioni, invio degli appunti come testo, schermo intero, **rubrica dei dispositivi**.
 - **App mobile**: schermo remoto e controllo touch con tastiera.
 - **Client web (pagina Demo)**: schermo remoto, cursore dell'operatore visibile all'assistito, **chat**, **invio file** diretto e cifrato in entrambe le direzioni, qualità bassa / bilanciata / alta. Dal browser non si controllano mouse e tastiera: per il controllo usa l'app.
 - I diversi client si collegano tra loro: per esempio operatore dal browser o dal telefono verso un computer con l'app desktop.
@@ -98,6 +119,9 @@ Su iPhone e iPad l'app funziona come operatore; la condivisione dello schermo de
 | Dal telefono vedo "Assistito nel browser" e il mouse non comanda il computer | L'assistito usa la pagina demo nel browser, che per sicurezza non permette di comandare il computer: si vede lo schermo e si indica col cursore. Per il controllo completo l'assistito installa l'app Yondesk. |
 | Reti aziendali o mobili che bloccano il collegamento diretto | Nessuna azione: la sessione passa in automatico dal relay di Yondesk, sempre cifrata da un capo all'altro. Può risultare un po' meno fluida. |
 | Password errata ripetuta → blocco | Attendere qualche minuto e riprovare. |
+| "Invia file" resta grigio | L'altro lato usa una versione di Yondesk senza trasferimento file o l'app mobile: aggiornalo all'ultima versione. |
+| Nella rubrica la password non si può salvare | Il sistema non offre la cifratura (su Linux serve il portachiavi del desktop, es. GNOME Keyring): salva la voce senza password. |
+| Trasferimento interrotto | La sessione si è chiusa o la connessione è caduta: il file parziale viene eliminato, rinvialo dopo esserti ricollegato. |
 
 ---
 Powered by www.simonescaffidi.it
