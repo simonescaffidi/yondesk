@@ -130,3 +130,75 @@ test('file rifiutato dal destinatario (sola visione): il mittente riceve il moti
   assert.equal((await txC).reason, 'denied');
   assert.equal((await rxC).reason, 'denied');
 });
+
+test('destinatario che non risponde (app per telefono): stop con noreply, i file in coda falliscono subito', async () => {
+  const p = pair(); // sul lato b nessun FileTransfer: i messaggi arrivano e vengono ignorati
+  const tx = new FileTransfer(p.a, { noReplyMs: 200 });
+  const reasons = [];
+  let silent = 0;
+  tx.on('silent', () => silent++);
+  const both = new Promise(r => tx.on('cancelled', (c) => { reasons.push([c.name, c.reason]); if (reasons.length === 2) r(); }));
+  const t0 = Date.now();
+  tx.send(blobOf(crypto.randomBytes(10 * 1024), 'piccolo.txt'));
+  tx.send(blobOf(crypto.randomBytes(10 * 1024), 'secondo.txt'));
+  await both;
+  assert.deepEqual(reasons, [['piccolo.txt', 'noreply'], ['secondo.txt', 'noreply']]);
+  assert.equal(silent, 1);
+  assert.ok(Date.now() - t0 < 3000, 'troppo lento: ' + (Date.now() - t0));
+  // anche un invio successivo viene rifiutato senza attese
+  const third = new Promise(r => tx.on('cancelled', r));
+  tx.send(blobOf(Buffer.from('x'), 'terzo.txt'));
+  assert.equal((await third).reason, 'noreply');
+});
+
+test('file grande verso chi non risponde: si ferma dopo la finestra, senza inviare tutto', async () => {
+  const p = pair();
+  let bytes = 0;
+  const orig = p.a.send; p.a.send = (d) => { if (typeof d !== 'string') bytes += d.byteLength; orig(d); };
+  const tx = new FileTransfer(p.a, { noReplyMs: 200 });
+  const c = new Promise(r => tx.on('cancelled', r));
+  tx.send(blobOf(crypto.randomBytes(20 * 1024 * 1024), 'grande.bin'));
+  assert.equal((await c).reason, 'noreply');
+  assert.ok(bytes <= 8 * 1024 * 1024 + 256 * 1024, 'inviati ' + bytes);
+});
+
+test('destinatario aggiornato ma lento a preparare il file: conferma subito, nessun noreply', async () => {
+  const p = pair();
+  const slowOpen = () => new Promise(r => setTimeout(() => r({ write: async () => {}, close: async () => ({ path: '/tmp/y' }), abort: async () => {} }), 600));
+  const tx = new FileTransfer(p.a, { noReplyMs: 100 }), rx = new FileTransfer(p.b, { sink: slowOpen });
+  let stop = null;
+  tx.on('cancelled', (c) => { stop = c.reason; });
+  const sent = new Promise(r => tx.on('sent', r));
+  tx.send(blobOf(crypto.randomBytes(200 * 1024), 'lento.bin'));
+  await sent;
+  assert.equal(stop, null);
+});
+
+test('destinatario 1.2.0 (senza conferma immediata) che risponde: nessun noreply', async () => {
+  const p = pair();
+  const orig = p.b.send; p.b.send = (d) => { if (typeof d === 'string' && JSON.parse(d).n === 0) return; orig(d); }; // come la 1.2.0
+  const tx = new FileTransfer(p.a, { noReplyMs: 300 }), rx = new FileTransfer(p.b);
+  let stop = null;
+  tx.on('cancelled', (c) => { stop = c.reason; });
+  const got = new Promise(r => rx.on('file', r));
+  const sent = new Promise(r => tx.on('sent', r));
+  tx.send(blobOf(crypto.randomBytes(3 * 1024 * 1024), 'vecchio.bin'));
+  await got; await sent;
+  assert.equal(stop, null);
+});
+
+test('dopo il silenzio, un messaggio dall\'altro lato riattiva gli invii', async () => {
+  const p = pair();
+  const tx = new FileTransfer(p.a, { noReplyMs: 150 });
+  const c = new Promise(r => tx.on('cancelled', r));
+  tx.send(blobOf(Buffer.from('ciao'), 'a.txt'));
+  assert.equal((await c).reason, 'noreply');
+  assert.equal(tx.silent, true);
+  const alive = new Promise(r => tx.on('alive', r));
+  const rx = new FileTransfer(p.b); // ora l'altro lato gestisce i file
+  rx._msg({ t: 'hello' });
+  await alive;
+  const got = new Promise(r => rx.on('file', r));
+  tx.send(blobOf(Buffer.from('di nuovo'), 'b.txt'));
+  assert.equal((await got).name, 'b.txt');
+});

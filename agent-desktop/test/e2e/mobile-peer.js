@@ -57,6 +57,8 @@ function ready(info) {
 }
 
 async function hostDesktop(base) {
+  // attesa breve della risposta ai file: il telefono non li riceve e la prova deve stare nella sessione
+  process.env.YONDESK_NOREPLY_MS = process.env.YONDESK_NOREPLY_MS || '2500';
   const host = await T.launchApp('mobile-host', base);
   const id = await waitFor(async () => { const v = await T.hostId(host); return /^\d{9}$/.test(v) ? v : null; }, 'ID app desktop');
   await host.panel.check('#unatt');
@@ -89,12 +91,27 @@ async function hostDesktop(base) {
     controlOk = true; note = `cursore in ${c.x},${c.y}, testo "${txt}"`;
   } catch (e) { note = `${e.message} · cursore ${JSON.stringify(await cur())} · testo ${JSON.stringify(await typed())}`; }
   log(controlOk ? 'controllo OK:' : 'controllo NON riuscito:', note);
+  // il PC assistito prova a inviare un file all'app mobile, che non riceve file: il trasferimento
+  // deve fermarsi da solo con "Nessuna risposta" invece di restare bloccato
+  const mustControl = process.platform !== 'darwin';
+  let fileOk = !controlOk && !mustControl; // senza connessione verificata (macOS) la prova non ha senso
+  if (controlOk) {
+    const f = T.makeFile('verso-telefono.bin', 1);
+    await host.panel.setInputFiles('#xfer-input', f.path);
+    try {
+      const st = await waitFor(() => host.panel.evaluate(() => { const s = document.querySelector('#xfer-list .xf[data-state="ko"] .xf-st'); return s ? s.textContent : null; }), 'esito dell\'invio file al telefono', 20000, 300);
+      fileOk = /Nessuna risposta/.test(st);
+      const note2 = await host.panel.evaluate(() => { const n = document.querySelector('#xfer-list .xf-note'); return n ? n.textContent : ''; });
+      const disabled = await host.panel.evaluate(() => document.querySelector('#xfer-send').disabled);
+      fileOk = fileOk && /non riceve file/.test(note2) && disabled;
+      log(fileOk ? 'file verso il telefono fermato senza risposta:' : 'file verso il telefono, esito inatteso:', st, '·', note2, '· invio disattivato:', disabled);
+    } catch (e) { log('file verso il telefono:', e.message); }
+  }
   await waitFor(async () => (await T.hostStatus(host)) === 'In linea', 'chiusura della sessione dall\'app mobile', 90000, 500);
   log('sessione chiusa dall\'app mobile');
   fs.writeFileSync(path.join(OUT, 'log-mobile-host.txt'), host.logs.join('\n'));
   try { await host.app.evaluate(({ app }) => { app.isQuitting = true; app.exit(0); }); } catch {}
-  const mustControl = process.platform !== 'darwin';
-  return controlOk || !mustControl;
+  return (controlOk || !mustControl) && fileOk;
 }
 
 async function hostWeb(base) {

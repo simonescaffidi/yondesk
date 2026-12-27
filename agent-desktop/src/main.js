@@ -11,6 +11,7 @@
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, desktopCapturer, screen, shell, systemPreferences, safeStorage, dialog } = require('electron');
 const fs = require('fs');
 const book = require('./book');
+const bookTree = require('./renderer/book-tree');
 const path = require('path');
 const crypto = require('crypto');
 const unattendedHash = require('./unattended-hash');
@@ -143,7 +144,8 @@ ipcMain.handle('config-get', () => ({
   deviceKey: ensureDeviceKey(),
   signalUrl: store.get('signalUrl') || process.env.YONDESK_SERVER || process.env.TELEASSIST_SERVER || 'https://yondesk.com',
   unattended: store.get('unattended') || { enabled: false, hash: null },
-  name: store.get('name') || require('os').hostname()
+  name: store.get('name') || require('os').hostname(),
+  noReplyMs: Number(process.env.YONDESK_NOREPLY_MS) || 0 // solo per i test: attesa di risposta ai file
 }));
 ipcMain.handle('config-set', (e, patch) => { Object.entries(patch).forEach(([k, v]) => store.set(k, v)); ipcMain.emit('tray-refresh'); return true; });
 
@@ -176,20 +178,49 @@ function ensureDeviceKey() {
  * tranne quando si avvia la connessione a quella voce.
  */
 const bookGet = () => store.get('book') || [];
+const foldersGet = () => store.get('bookFolders') || [];
+const bookPut = (devices, folders) => { store.set('bookFolders', folders); store.set('book', book.withPaths(devices, folders)); };
 const canEncrypt = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
-ipcMain.handle('book-list', () => ({ devices: book.publicView(bookGet()), recents: store.get('recents') || [], groups: book.groups(bookGet()), canSavePass: canEncrypt() }));
+ipcMain.handle('book-list', () => {
+  const m = book.migrate(bookGet(), foldersGet()); // rubrica della 1.2.0: i gruppi diventano cartelle
+  if (m.changed) bookPut(m.devices, m.folders);
+  return { devices: book.publicView(bookGet()), folders: foldersGet(), recents: store.get('recents') || [], canSavePass: canEncrypt() };
+});
 ipcMain.handle('book-save', (e, entry) => {
-  const { list, entry: saved } = book.upsert(bookGet(), entry || {});
+  entry = { ...(entry || {}) };
+  let folders = foldersGet();
+  if (typeof entry.folderPath === 'string') { // percorso scritto nel modulo: crea le cartelle che mancano
+    const r = book.ensurePath(folders, bookTree.splitPath(entry.folderPath));
+    folders = r.folders; entry.folder = r.key;
+  }
+  if (entry.folder && !folders.some(f => f.key === entry.folder)) entry.folder = '';
+  const { list, entry: saved } = book.upsert(bookGet(), entry);
   const i = list.findIndex(x => x.key === saved.key);
-  if (entry && entry.clearPass) list[i].pass = undefined;
-  else if (entry && typeof entry.pass === 'string' && entry.pass) {
+  if (entry.clearPass) list[i].pass = undefined;
+  else if (typeof entry.pass === 'string' && entry.pass) {
     if (!canEncrypt()) throw new Error('Cifratura del sistema non disponibile: password non salvata');
     list[i].pass = safeStorage.encryptString(entry.pass.slice(0, 128)).toString('base64');
   }
-  store.set('book', list);
-  return book.publicView([list[i]])[0];
+  bookPut(list, folders);
+  return book.publicView([bookGet().find(x => x.key === saved.key)])[0];
 });
 ipcMain.handle('book-delete', (e, key) => { store.set('book', book.remove(bookGet(), String(key || ''))); return true; });
+ipcMain.handle('book-folder-save', (e, f) => {
+  const r = book.upsertFolder(foldersGet(), f || {});
+  bookPut(bookGet(), r.folders);
+  return r.folder;
+});
+ipcMain.handle('book-folder-delete', (e, key) => {
+  const r = book.removeFolder(foldersGet(), bookGet(), String(key || ''));
+  bookPut(r.devices, r.folders);
+  return true;
+});
+ipcMain.handle('book-move', (e, m) => { // trascinamento: PC o cartella dentro un'altra cartella ('' = livello principale)
+  const to = String((m && m.to) || ''), key = String((m && m.key) || '');
+  if (m && m.kind === 'folder') bookPut(bookGet(), book.upsertFolder(foldersGet(), { key, parent: to }).folders);
+  else bookPut(book.moveDevice(bookGet(), foldersGet(), key, to), foldersGet());
+  return true;
+});
 ipcMain.handle('book-pass', (e, key) => {
   if (!win || e.sender !== win.webContents) return '';
   const x = bookGet().find(d => d.key === key);
@@ -204,15 +235,15 @@ ipcMain.handle('book-used', (e, id, name) => {
 ipcMain.handle('book-export', async () => {
   const r = await dialog.showSaveDialog(win, { title: 'Esporta rubrica', defaultPath: path.join(app.getPath('documents'), 'yondesk-rubrica.json'), filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return null;
-  fs.writeFileSync(r.filePath, book.exportJson(bookGet()));
+  fs.writeFileSync(r.filePath, book.exportJson(bookGet(), foldersGet()));
   return r.filePath;
 });
 ipcMain.handle('book-import', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Importa rubrica', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
-  const res = book.importJson(bookGet(), fs.readFileSync(r.filePaths[0], 'utf8'));
-  store.set('book', res.list);
-  return { added: res.added, updated: res.updated };
+  const res = book.importJson(bookGet(), foldersGet(), fs.readFileSync(r.filePaths[0], 'utf8'));
+  bookPut(res.devices, res.folders);
+  return { added: res.added, updated: res.updated, foldersAdded: res.foldersAdded };
 });
 
 /* ---------------- IPC: file ricevuti in sessione ----------------

@@ -82,6 +82,8 @@ void main() {
     } else {
       await t.pump(const Duration(seconds: 3));
     }
+    // il dispositivo remoto prova a inviare un file: l'app non riceve file e chi invia deve fermarsi da solo
+    await t.pump(const Duration(seconds: 8));
 
     await t.tap(find.byKey(const Key('hangup')));
     await until(t, () => has(const Key('connect')) && !has(const Key('status')), 'chiusura sessione e ritorno alla schermata iniziale');

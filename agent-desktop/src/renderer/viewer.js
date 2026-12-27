@@ -9,7 +9,7 @@
   const TA = window.Yondesk;
   const $ = (s) => document.querySelector(s);
   const v = $('#v');
-  let sig, ice, peer = null, ctrl = null, sessionId = '', bound = false, xui = null;
+  let sig, ice, peer = null, ctrl = null, sessionId = '', bound = false, xui = null, noReply = 0;
   const mods = { ctrl: false, alt: false, shift: false, meta: false };
 
   let hostPlatform = ''; // 'web' = assistito nel browser: il controllo del computer non è possibile
@@ -74,6 +74,7 @@
 
   async function start(target) {
     const cfg = await window.agent.getConfig();
+    noReply = cfg.noReplyMs || 0;
     ice = await TA.iceConfig(cfg.signalUrl);
     const u = new URL(cfg.signalUrl);
     sig = new TA.Signal((u.protocol === 'https:' ? 'wss://' : 'ws://') + u.host + '/ws');
@@ -92,7 +93,12 @@
     peer = new TA.Peer(sig, sessionId, /*polite*/ false, ice);
     peer.on('channel', (ch) => { // i canali li apre l'host
       if (ch.label === 'ctrl') ctrl = ch;
-      if (ch.label === 'file') { xui = window.YondeskXfer.attach(window.YondeskXfer.make(ch, peer), $('#xlist'), showPanel); $('#sendfile').disabled = false; }
+      if (ch.label === 'file') {
+        const sendBtn = $('#sendfile'), tip = sendBtn.title;
+        const silent = (s) => { sendBtn.disabled = s; sendBtn.title = s ? 'Il dispositivo collegato non riceve file' : tip; };
+        xui = window.YondeskXfer.attach(window.YondeskXfer.make(ch, peer, null, noReply), $('#xlist'), showPanel, silent);
+        sendBtn.disabled = false;
+      }
     });
     peer.on('track', (stream) => { v.srcObject = stream; $('#ph').style.display = 'none'; v.play().catch(() => {}); v.focus(); });
     peer.on('closed', () => end('Sessione terminata'));

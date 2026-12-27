@@ -10,3 +10,4 @@
 .xf[data-state=ko] .xf-bar i{background:#f87171}
 .xf-bot{display:flex;justify-content:space-between;align-items:center;gap:.4rem;color:#9fb0d6}
 .xf-act button{font-size:.75rem;padding:.2rem .5rem;border:1px solid #26304f;background:#1b2544;color:#eef2ff;border-radius:6px;cursor:pointer}
+.xf-note{background:#2a1f0b;border:1px solid #fbbf24;color:#fde68a;border-radius:9px;padding:.5rem .6rem;font-size:.8rem}

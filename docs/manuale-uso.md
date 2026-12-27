@@ -52,14 +52,17 @@ L'app non è ancora firmata, quindi **SmartScreen** può mostrare un avviso blu 
 - **Linux**: l'AppImage richiede `libfuse2` (su Ubuntu 22.04 e successivi: `sudo apt install libfuse2`), poi `chmod +x Yondesk.AppImage`. Il controllo di mouse e tastiera funziona nelle sessioni X11; con Wayland è disponibile la sola visione tramite la condivisione schermo del sistema.
 
 ### Rubrica dispositivi (operatore)
-Nella scheda **"Offri assistenza"** la **Rubrica** conserva i dispositivi che segui, divisi per cliente o gruppo.
-1. Premi **＋** e inserisci nome, ID, cliente o gruppo, note (es. sistema operativo, stampanti) e, se vuoi, una **password**. Oppure spunta **Salva in rubrica** prima di premere **Connetti**.
-2. Cerca per nome, cliente, ID o note. Il pallino verde indica i dispositivi **in linea** in quel momento.
-3. **Connetti** apre subito la sessione se la password è salvata (utile con l'accesso non presidiato); altrimenti compila l'ID e chiede solo la password.
-4. **✎** modifica, **🗑** elimina (secondo clic per confermare). **Recenti** mostra gli ultimi dispositivi a cui ti sei collegato, con **★ Salva** per aggiungerli.
-5. **Esporta / Importa**: salva la rubrica in un file JSON (senza password) per portarla su un altro computer.
+Nella scheda **"Offri assistenza"** la **Rubrica** conserva i PC che segui, organizzati in **cartelle**: gruppi, sottogruppi e clienti, con tutti i livelli che servono (fino a 8). Per esempio: *Contratti › Capo d'Orlando › Studio Rossi › PC reception*.
+1. **📁＋** crea una cartella: nome, cartella in cui metterla (**Dentro**) e note, per esempio referente e telefono del cliente. Passando con il mouse su una cartella compaiono **＋** (aggiunge un PC lì dentro), **📁＋** (sottocartella), **✎** (rinomina, sposta, note) e **🗑** (elimina).
+2. **＋** aggiunge un PC: nome, ID, cartella, note (es. sistema operativo, stampanti) e, se vuoi, una **password**. Nel campo **Cartella** scegli dall'elenco o scrivi un percorso nuovo separando i livelli con **>**: *Clienti > Studio Rossi* crea le cartelle che mancano. Oppure spunta **Salva in rubrica** prima di premere **Connetti**.
+3. Ogni cartella mostra quanti PC contiene e quanti sono **in linea**, sottocartelle comprese; il pallino verde indica i PC in linea in quel momento. Il triangolino apre e chiude la cartella (l'app ricorda la scelta).
+4. **Trascina** un PC o una cartella su un'altra cartella per spostarli; trascinali nello spazio vuoto o su **Senza cartella** per toglierli dalle cartelle.
+5. **Elimina cartella** (secondo clic per confermare) non elimina nessun PC: il contenuto sale di un livello. Se lì esiste già una cartella con lo stesso nome, quella spostata prende "(2)".
+6. Cerca per nome, cartella, ID o note: i risultati mostrano il percorso di ogni PC.
+7. **Connetti** apre subito la sessione se la password è salvata (utile con l'accesso non presidiato); altrimenti compila l'ID e chiede solo la password. **✎** modifica, **🗑** elimina (secondo clic per confermare). **Recenti** mostra gli ultimi dispositivi a cui ti sei collegato, con **★ Salva** per aggiungerli.
+8. **Esporta / Importa**: salva la rubrica con le cartelle in un file JSON (senza password) per portarla su un altro computer; importandola le cartelle con lo stesso percorso si uniscono, senza doppioni.
 
-La rubrica resta solo su quel computer: non viene inviata al server. Le password sono cifrate con la chiave del sistema operativo (Portachiavi su macOS, protezione dati su Windows, portachiavi del desktop su Linux); dove questa cifratura non è disponibile l'app non permette di salvarle.
+La rubrica resta solo su quel computer: non viene inviata al server. Le password sono cifrate con la chiave del sistema operativo (Portachiavi su macOS, protezione dati su Windows, portachiavi del desktop su Linux); dove questa cifratura non è disponibile l'app non permette di salvarle. Aggiornando dalla versione 1.2.0 ogni "cliente o gruppo" già salvato diventa una cartella.
 
 ### Trasferimento file
 Durante una sessione con l'app desktop i file passano direttamente tra i due computer, cifrati e senza cloud, **anche di molti GB**.
@@ -71,6 +74,7 @@ Durante una sessione con l'app desktop i file passano direttamente tra i due com
 - Il file viene scritto su disco mentre arriva: un trasferimento annullato o interrotto non lascia file a metà.
 - La velocità dipende dalla connessione più lenta dei due lati; se la sessione passa dal relay è più bassa.
 - Funziona anche con il client web (pagina Demo) in entrambe le direzioni. Le app mobile per ora non inviano né ricevono file.
+- Se l'altro lato non può ricevere file (operatore collegato dall'app per telefono, o versione di Yondesk senza trasferimento file), dopo qualche secondo l'invio si ferma con **"Nessuna risposta"**, compare un avviso e il pulsante di invio si disattiva fino a fine sessione.
 
 ### Accesso non presidiato (opzionale)
 Per collegarti ai tuoi PC/server senza che nessuno accetti:
@@ -97,7 +101,7 @@ Per collegarti ai tuoi PC/server senza che nessuno accetti:
 Su iPhone e iPad l'app funziona come operatore; la condivisione dello schermo del telefono è disponibile su Android.
 
 ## Funzioni in sessione
-- **App desktop**: schermo remoto, controllo di mouse e tastiera, **invio file** in entrambe le direzioni anche di grandi dimensioni, invio degli appunti come testo, schermo intero, **rubrica dei dispositivi**.
+- **App desktop**: schermo remoto, controllo di mouse e tastiera, **invio file** in entrambe le direzioni anche di grandi dimensioni, invio degli appunti come testo, schermo intero, **rubrica dei dispositivi** con cartelle per gruppi, sottogruppi e clienti.
 - **App mobile**: schermo remoto e controllo touch con tastiera.
 - **Client web (pagina Demo)**: schermo remoto, cursore dell'operatore visibile all'assistito, **chat**, **invio file** diretto e cifrato in entrambe le direzioni, qualità bassa / bilanciata / alta. Dal browser non si controllano mouse e tastiera: per il controllo usa l'app.
 - I diversi client si collegano tra loro: per esempio operatore dal browser o dal telefono verso un computer con l'app desktop.
@@ -119,7 +123,8 @@ Su iPhone e iPad l'app funziona come operatore; la condivisione dello schermo de
 | Dal telefono vedo "Assistito nel browser" e il mouse non comanda il computer | L'assistito usa la pagina demo nel browser, che per sicurezza non permette di comandare il computer: si vede lo schermo e si indica col cursore. Per il controllo completo l'assistito installa l'app Yondesk. |
 | Reti aziendali o mobili che bloccano il collegamento diretto | Nessuna azione: la sessione passa in automatico dal relay di Yondesk, sempre cifrata da un capo all'altro. Può risultare un po' meno fluida. |
 | Password errata ripetuta → blocco | Attendere qualche minuto e riprovare. |
-| "Invia file" resta grigio | L'altro lato usa una versione di Yondesk senza trasferimento file o l'app mobile: aggiornalo all'ultima versione. |
+| "Invia file" resta grigio | L'altro lato usa l'app per telefono, che per ora non trasferisce file, o una versione di Yondesk per computer senza trasferimento file: in questo caso aggiornala. |
+| "Nessuna risposta: il dispositivo collegato non riceve file" | L'operatore è collegato dall'app per telefono o da una versione di Yondesk senza trasferimento file. Per scambiare file servono l'app per computer aggiornata o il client web su entrambi i lati. |
 | Nella rubrica la password non si può salvare | Il sistema non offre la cifratura (su Linux serve il portachiavi del desktop, es. GNOME Keyring): salva la voce senza password. |
 | Trasferimento interrotto | La sessione si è chiusa o la connessione è caduta: il file parziale viene eliminato, rinvialo dopo esserti ricollegato. |
 

@@ -161,6 +161,9 @@
     });
     fileTx.on('progress', function (p) { setStatus((p.dir === 'in' ? '↓ ' : '↑ ') + p.name + ' ' + Math.round(p.sent / p.size * 100) + '%', true); });
     fileTx.on('sent', function () { setStatus(t('in_session'), true); });
+    fileTx.on('cancelled', function (c) { setStatus(c.reason === 'noreply' ? t('file_noreply') : t('file_cancelled') + ': ' + c.name, true); });
+    fileTx.on('error', function (c) { setStatus(t('file_cancelled') + ': ' + c.name, true); });
+    fileTx.on('silent', function () { addChat(t('file_noreply'), 'them'); });
   }
 
   /* ---------- UI helpers ---------- */
