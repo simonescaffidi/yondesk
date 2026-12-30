@@ -26,5 +26,7 @@
 - Railway: tutti i servizi in Europa (`europe-west4`).
 - iOS: il workflow `iOS su TestFlight` (`.github/workflows/ios-testflight.yml`) firma con la chiave API App Store Connect e carica la build su TestFlight;
   aumenta il numero di build in `mobile/pubspec.yaml` a ogni caricamento.
-- Firma del codice: la pagina `Code signing policy` del sito (`firma-del-codice.html` / `code-signing-policy.html`) e la sezione del README
-  vanno tenute allineate a chi firma davvero (requisito SignPath Foundation).
+- Firma del codice: la pagina `Code signing policy` del sito (`firma-del-codice.html` / `code-signing-policy.html`), la sezione del README,
+  la pagina Download e il manuale vanno tenuti allineati a chi firma davvero. Windows oggi non è firmato: SignPath Foundation ha respinto
+  la domanda il 29/12/2026 perché il progetto è ancora poco conosciuto (si può ripresentare con più stelle, articoli e menzioni indipendenti);
+  alternative: abbonamento SignPath a pagamento o un altro certificato. Non scrivere "firmato" per Windows finché non lo è.
