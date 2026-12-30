@@ -88,7 +88,8 @@ Su Linux senza display: `xvfb-run -a -s "-screen 0 1280x800x24" <comando>`.
 ## Roadmap
 
 - Controllo input mobile (Android Accessibility Service) e broadcast extension iOS.
-- Rubrica dispositivi e log sessioni (piani Pro/Team).
+- Log delle sessioni (piani Pro/Team).
+- Trasferimento file e rubrica anche nelle app mobile.
 - TURN dedicato gestito.
 
 ---

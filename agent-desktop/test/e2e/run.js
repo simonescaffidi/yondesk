@@ -69,8 +69,10 @@ async function startServer(port, dataDir) {
   return { proc: p, log: () => log };
 }
 
-async function launchApp(label, serverUrl) {
+async function launchApp(label, serverUrl, opts0) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), `yondesk-${label}-`));
+  // dati già salvati (es. rubrica di una versione precedente) prima del primo avvio
+  if (opts0 && opts0.seed) fs.writeFileSync(path.join(userData, 'yondesk.json'), JSON.stringify(opts0.seed));
   const downloads = fs.mkdtempSync(path.join(os.tmpdir(), `yondesk-dl-${label}-`));
   const args = [`--user-data-dir=${userData}`];
   if (process.platform === 'linux') args.push('--no-sandbox');
@@ -436,26 +438,81 @@ async function main() {
       await v2.close();
     });
 
-    await check('rubrica: salva dispositivo, stato in linea, connessione dalla rubrica', async () => {
-      await op.panel.click('.tab[data-pane="operator"]');
-      await op.panel.click('#bk-add');
-      await op.panel.fill('#bk-id', id);
-      await op.panel.fill('#bk-name', 'PC assistito E2E');
-      await op.panel.fill('#bk-group', 'Cliente prova');
-      await op.panel.fill('#bk-notes', 'creato dal test');
-      const canPass = await op.panel.evaluate(() => !document.querySelector('#bk-pass').disabled);
-      if (canPass) await op.panel.fill('#bk-pass', 'segretaE2E9');
-      await op.panel.click('#bk-ok');
-      await waitFor(() => op.panel.evaluate((i) => !!document.querySelector(`#bk-list .bk[data-id="${i}"]`), id), 'voce in rubrica');
-      await op.panel.click('.tab[data-pane="host"]'); await op.panel.click('.tab[data-pane="operator"]'); // chiede lo stato in linea
-      await waitFor(() => op.panel.evaluate((i) => !!document.querySelector(`#bk-list .bk[data-id="${i}"] .on-dot.on`), id), 'pallino in linea', 10000);
-      await op.panel.fill('#bk-q', 'cliente prova');
-      const n = await op.panel.evaluate(() => document.querySelectorAll('#bk-list .bk').length);
-      if (n !== 1) throw new Error('ricerca: ' + n + ' risultati');
+    // rubrica: cartelle annidate come le usa un tecnico (gruppo › sottogruppo › cliente)
+    const P = op.panel;
+    const folderKey = (p) => P.evaluate((x) => { const f = [...document.querySelectorAll('#bk-list .bk-f')].find(e => e.dataset.path === x); return f ? f.dataset.key : null; }, p);
+    const deviceFolder = (i) => P.evaluate((x) => { const d = document.querySelector(`#bk-list .bk[data-id="${x}"]`); return d ? d.dataset.folder : null; }, id);
+    const folderAction = async (p, title) => {
+      const row = P.locator(`#bk-list .bk-f[data-path="${p}"]`);
+      await row.hover();
+      await row.locator(`button[title="${title}"]`).click();
+    };
+    await check('rubrica: cartelle e sottocartelle (gruppo › sottogruppo › cliente)', async () => {
+      await P.click('.tab[data-pane="operator"]');
+      await P.click('#bk-addf');
+      await P.fill('#bf-name', 'Gruppo E2E');
+      await P.fill('#bf-notes', 'contratto annuale');
+      await P.click('#bf-ok');
+      await waitFor(() => folderKey('Gruppo E2E'), 'cartella Gruppo E2E');
+      await folderAction('Gruppo E2E', 'Nuova sottocartella');
+      const parentSel = await P.evaluate(() => { const s = document.querySelector('#bf-parent'); return s.options[s.selectedIndex].textContent; });
+      if (parentSel !== 'Gruppo E2E') throw new Error('cartella superiore proposta: ' + parentSel);
+      await P.fill('#bf-name', 'Sotto E2E');
+      await P.click('#bf-ok');
+      await waitFor(() => folderKey('Gruppo E2E › Sotto E2E'), 'sottocartella');
+      // nome già usato nella stessa cartella: rifiutato con messaggio
+      await folderAction('Gruppo E2E', 'Nuova sottocartella');
+      await P.fill('#bf-name', 'sotto e2e');
+      await P.click('#bf-ok');
+      await waitFor(async () => /già una cartella/.test(await P.textContent('#bf-err')), 'nome doppio rifiutato');
+      await P.click('#bf-cancel');
+      return '2 livelli creati, doppione rifiutato';
+    });
+
+    await check('rubrica: PC nel cliente con percorso scritto a mano, stato in linea anche per cartella, ricerca', async () => {
+      await P.click('#bk-add');
+      await P.fill('#bk-id', id);
+      await P.fill('#bk-name', 'PC assistito E2E');
+      await P.fill('#bk-folder', 'gruppo e2e > Sotto E2E > Cliente E2E'); // cartelle esistenti (maiuscole ignorate) + cliente nuovo
+      await P.fill('#bk-notes', 'creato dal test');
+      const canPass = await P.evaluate(() => !document.querySelector('#bk-pass').disabled);
+      if (canPass) await P.fill('#bk-pass', 'segretaE2E9');
+      await P.click('#bk-ok');
+      const cli = await waitFor(() => folderKey('Gruppo E2E › Sotto E2E › Cliente E2E'), 'cartella cliente creata dal percorso');
+      await waitFor(async () => (await deviceFolder(id)) === cli, 'PC dentro la cartella del cliente');
+      const n = await P.evaluate(() => document.querySelectorAll('#bk-list .bk-f').length);
+      if (n !== 3) throw new Error('cartelle doppie: ' + n);
+      // il PC compare subito sotto la cartella del cliente, rientrato di 3 livelli
+      const pos = await P.evaluate((i) => { const d = document.querySelector(`#bk-list .bk[data-id="${i}"]`); return { prev: d.previousElementSibling.dataset.path, ml: d.style.marginLeft }; }, id);
+      if (pos.prev !== 'Gruppo E2E › Sotto E2E › Cliente E2E' || pos.ml !== '42px') throw new Error('posizione nell\'albero: ' + JSON.stringify(pos));
+      await P.click('.tab[data-pane="host"]'); await P.click('.tab[data-pane="operator"]'); // chiede lo stato in linea
+      await waitFor(() => P.evaluate((i) => !!document.querySelector(`#bk-list .bk[data-id="${i}"] .on-dot.on`), id), 'pallino in linea', 10000);
+      const top = await P.textContent('#bk-list .bk-f[data-path="Gruppo E2E"] .sub');
+      if (!/1 PC · 1 in linea · contratto annuale/.test(top)) throw new Error('riepilogo cartella: ' + top);
+      await P.fill('#bk-q', 'cliente e2e');
+      const found = await P.evaluate(() => [...document.querySelectorAll('#bk-list .bk')].map(e => e.querySelector('.sub').textContent));
+      if (found.length !== 1 || !found[0].startsWith('Gruppo E2E › Sotto E2E › Cliente E2E')) throw new Error('ricerca per cartella: ' + JSON.stringify(found));
+      await P.fill('#bk-q', '');
+      return canPass ? 'con password cifrata' : 'senza password (cifratura non disponibile)';
+    });
+
+    await check('rubrica: trascinamento del PC in un\'altra cartella; cartella eliminata = contenuto che sale', async () => {
+      const grp = await folderKey('Gruppo E2E');
+      await P.dragAndDrop(`#bk-list .bk[data-id="${id}"]`, '#bk-list .bk-f[data-path="Gruppo E2E"]');
+      await waitFor(async () => (await deviceFolder(id)) === grp, 'PC spostato trascinandolo nel gruppo');
+      await folderAction('Gruppo E2E › Sotto E2E', 'Elimina cartella: il contenuto sale di un livello');
+      await P.click('#bk-list .bk-f[data-path="Gruppo E2E › Sotto E2E"] button[title^="Elimina cartella"]'); // conferma
+      await waitFor(async () => !(await folderKey('Gruppo E2E › Sotto E2E')) && !!(await folderKey('Gruppo E2E › Cliente E2E')), 'sottocartella eliminata, cliente salito di livello');
+      if ((await deviceFolder(id)) !== grp) throw new Error('PC perso o spostato');
+      return 'spostato e riorganizzato senza perdere dati';
+    });
+
+    await check('rubrica: connessione dalla rubrica con la password salvata', async () => {
+      const canPass = await P.evaluate((i) => /🔑/.test(document.querySelector(`#bk-list .bk[data-id="${i}"] .sub`).textContent), id);
       const before = new Set(op.app.windows());
-      await op.panel.click(`#bk-list .bk[data-id="${id}"] button.go`);
+      await P.click(`#bk-list .bk[data-id="${id}"] button.go`);
       if (!canPass) {
-        const filled = await op.panel.inputValue('#op-id');
+        const filled = await P.inputValue('#op-id');
         if (filled.replace(/\D/g, '') !== id) throw new Error('ID non compilato');
         return 'cifratura di sistema non disponibile qui: verificata la compilazione dell\'ID';
       }
@@ -467,7 +524,29 @@ async function main() {
       const userData = await op.app.evaluate(({ app }) => app.getPath('userData'));
       const raw = fs.readFileSync(path.join(userData, 'yondesk.json'), 'utf8');
       if (raw.includes('segretaE2E9')) throw new Error('password in chiaro nel file della rubrica');
+      const saved = JSON.parse(raw);
+      if (!Array.isArray(saved.bookFolders) || saved.bookFolders.length !== 2) throw new Error('cartelle salvate: ' + JSON.stringify(saved.bookFolders));
       return 'password salvata cifrata e usata per collegarsi';
+    });
+
+    await check('rubrica della 1.2.0: i gruppi diventano cartelle al primo avvio', async () => {
+      const seed = { book: [
+        { key: 'v1a', id: '111222333', name: 'PC vecchio', group: 'Cliente vecchio', notes: 'dalla 1.2.0', lastUsed: 0, created: 1 },
+        { key: 'v1b', id: '444555666', name: 'Senza gruppo', group: '', notes: '', lastUsed: 0, created: 1 }
+      ] };
+      const m = await launchApp('migr', serverUrl, { seed });
+      try {
+        await m.panel.click('.tab[data-pane="operator"]');
+        const r = await waitFor(() => m.panel.evaluate(() => {
+          const f = [...document.querySelectorAll('#bk-list .bk-f')].find(e => e.dataset.path === 'Cliente vecchio');
+          const a = document.querySelector('#bk-list .bk[data-id="111222333"]'), b = document.querySelector('#bk-list .bk[data-id="444555666"]');
+          return f && a && b && a.dataset.folder === f.dataset.key && b.dataset.folder === '' ? true : null;
+        }), 'gruppo della 1.2.0 diventato cartella', 15000);
+        return r && 'gruppo → cartella, PC senza gruppo fuori dalle cartelle';
+      } finally {
+        try { await m.app.evaluate(({ app }) => { app.isQuitting = true; app.exit(0); }); } catch {}
+        try { await m.app.close(); } catch {}
+      }
     });
 
     await check('nessun errore JavaScript nelle finestre', async () => {

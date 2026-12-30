@@ -63,14 +63,18 @@
   /* ---------------- Trasferimento file su data channel ----------------
    * Protocollo v2, pensato anche per file di molti GB:
    *  - mittente: {t:'offer', id, name, size, mime} → blocchi binari da 64 KB → {t:'eof', id}
-   *  - destinatario: {t:'ack', id, n} ogni MB scritto, {t:'done', id} a file chiuso, {t:'cancel', id} per annullare
+   *  - destinatario: {t:'ack', id, n:0} appena riceve l'offerta, {t:'ack', id, n} ogni MB scritto,
+   *    {t:'done', id} a file chiuso, {t:'cancel', id} per annullare
    * Il mittente non ha mai più di WINDOW byte non confermati in viaggio: il destinatario scrive su disco
    * (app desktop) o in un Blob (browser) senza accumulare in memoria. Un file alla volta, gli altri in coda.
+   * Se l'altro lato non risponde mai (app per telefono, versioni senza trasferimento file) il mittente
+   * si ferma con motivo 'noreply' invece di restare in attesa per sempre.
    */
   const FCHUNK = 64 * 1024;        // sempre accettato da ogni implementazione WebRTC
   const FCHUNK_MAX = 256 * 1024;   // usato se la connessione negozia messaggi più grandi (Chrome, Electron)
   const WINDOW = 8 * 1024 * 1024;
   const ACK_EVERY = 1024 * 1024;
+  const NOREPLY_MS = 15000;        // attesa massima di una risposta dopo che i dati sono partiti
 
   // Destinazione predefinita: Blob in memoria (nei browser i Blob grandi finiscono su disco)
   function memorySink(meta) {
@@ -89,6 +93,8 @@
       this.ch = channel; this.ch.binaryType = 'arraybuffer';
       this.sinkFactory = opts.sink || memorySink;
       this.maxMsg = opts.maxMessageSize; // numero o funzione: la dimensione si conosce solo a connessione stabilita
+      this.noReplyMs = Number(opts.noReplyMs) > 0 ? Number(opts.noReplyMs) : NOREPLY_MS;
+      this.silent = false; // l'altro lato non ha mai risposto: non riceve file
       this.queue = []; this.out = null; this.incoming = null; this.busy = false;
       this.ch.onmessage = (e) => this._onMessage(e.data);
       const lost = () => this._abortAll('channel');
@@ -135,49 +141,71 @@
 
     async _sendOne(job) {
       const { id, file, name, size } = job;
-      const out = this.out = { id, acked: 0, done: false, cancelled: false, wake: null };
+      if (this.silent) throw new Error('noreply');
+      const out = this.out = { id, acked: 0, done: false, cancelled: false, wake: null, heard: false, eof: false, sent: 0, drainedAt: 0 };
       const wait = () => new Promise(r => { out.wake = r; });
       const check = () => {
         if (out.cancelled) throw new Error('cancelled');
         if (this.ch.readyState !== 'open') throw new Error('channel');
       };
       check();
-      const mm = Number(typeof this.maxMsg === 'function' ? this.maxMsg() : this.maxMsg) || 0;
-      const chunk = mm >= FCHUNK_MAX ? FCHUNK_MAX : FCHUNK;
-      this._msg({ t: 'offer', v: 2, id, name, size, mime: file.type || '' });
-      const t0 = Date.now();
-      let offset = 0;
-      while (offset < size) {
-        check();
-        if (offset - out.acked >= WINDOW) { await wait(); continue; }
-        if (this.ch.bufferedAmount > 2 * 1024 * 1024) {
-          await new Promise(r => {
-            this.ch.bufferedAmountLowThreshold = 512 * 1024;
-            const prev = this.ch.onbufferedamountlow;
-            this.ch.onbufferedamountlow = () => { this.ch.onbufferedamountlow = prev || null; r(); };
-            out.wake = r;
-          });
-          continue;
+      const watch = setInterval(() => this._watch(out), Math.max(50, Math.min(1000, this.noReplyMs / 4)));
+      try {
+        const mm = Number(typeof this.maxMsg === 'function' ? this.maxMsg() : this.maxMsg) || 0;
+        const chunk = mm >= FCHUNK_MAX ? FCHUNK_MAX : FCHUNK;
+        this._msg({ t: 'offer', v: 2, id, name, size, mime: file.type || '' });
+        const t0 = Date.now();
+        let offset = 0;
+        while (offset < size) {
+          check();
+          if (offset - out.acked >= WINDOW) { await wait(); continue; }
+          if (this.ch.bufferedAmount > 2 * 1024 * 1024) {
+            await new Promise(r => {
+              this.ch.bufferedAmountLowThreshold = 512 * 1024;
+              const prev = this.ch.onbufferedamountlow;
+              this.ch.onbufferedamountlow = () => { this.ch.onbufferedamountlow = prev || null; r(); };
+              out.wake = r;
+            });
+            continue;
+          }
+          const buf = await file.slice(offset, offset + chunk).arrayBuffer();
+          check();
+          this.ch.send(buf); offset += buf.byteLength; out.sent = offset;
+          this.emit('progress', { id, name, sent: offset, size, dir: 'out', ms: Date.now() - t0 });
         }
-        const buf = await file.slice(offset, offset + chunk).arrayBuffer();
-        check();
-        this.ch.send(buf); offset += buf.byteLength;
-        this.emit('progress', { id, name, sent: offset, size, dir: 'out', ms: Date.now() - t0 });
-      }
-      this._msg({ t: 'eof', id });
-      while (!out.done) { check(); await wait(); }
-      this.emit('sent', { id, name, size, dir: 'out', ms: Date.now() - t0 });
+        this._msg({ t: 'eof', id }); out.eof = true;
+        while (!out.done) { check(); await wait(); }
+        this.emit('sent', { id, name, size, dir: 'out', ms: Date.now() - t0 });
+      } finally { clearInterval(watch); }
+    }
+
+    /* Nessuna risposta dal destinatario dopo che i dati sono partiti (canale svuotato e almeno 1 MB o
+     * il file intero inviati): l'altro lato non gestisce i file, inutile restare in attesa. */
+    _watch(out) {
+      if (out.heard || out.cancelled || this.out !== out) return;
+      const drained = !(Number(this.ch.bufferedAmount) > 0) && (out.eof || out.sent >= ACK_EVERY);
+      if (!drained) { out.drainedAt = 0; return; }
+      const now = Date.now();
+      if (!out.drainedAt) { out.drainedAt = now; return; }
+      if (now - out.drainedAt < this.noReplyMs) return;
+      this.silent = true;
+      out.cancelled = true; out.reason = 'noreply';
+      this._msg({ t: 'cancel', id: out.id, reason: 'noreply' });
+      this.emit('silent', {});
+      this._wake();
     }
 
     _onMessage(data) {
       if (typeof data !== 'string') return this._onChunk(data);
       let m; try { m = JSON.parse(data); } catch { return; }
+      if (!m || typeof m !== 'object') return;
+      if (this.silent) { this.silent = false; this.emit('alive', {}); } // l'altro lato si è fatto sentire
       const out = this.out;
       switch (m.t) {
-        case 'ack': if (out && out.id === m.id) { out.acked = Math.max(out.acked, Number(m.n) || 0); this._wake(); } break;
-        case 'done': if (out && out.id === m.id) { out.done = true; this._wake(); } break;
+        case 'ack': if (out && out.id === m.id) { out.heard = true; out.acked = Math.max(out.acked, Number(m.n) || 0); this._wake(); } break;
+        case 'done': if (out && out.id === m.id) { out.heard = true; out.done = true; this._wake(); } break;
         case 'cancel':
-          if (out && out.id === m.id) { out.cancelled = true; out.reason = String(m.reason || '').slice(0, 40); this._wake(); }
+          if (out && out.id === m.id) { out.heard = true; out.cancelled = true; out.reason = String(m.reason || '').slice(0, 40); this._wake(); }
           if (this.incoming && this.incoming.id === m.id) this._abortIn('remote');
           break;
         case 'offer': this._startIn(m); break;
@@ -189,6 +217,7 @@
       if (this.incoming) this._abortIn('replaced');
       const meta = { id: String(m.id || ''), name: String(m.name || 'file').slice(0, 255), size: Math.max(0, Number(m.size) || 0), mime: String(m.mime || '') };
       const inc = this.incoming = { ...meta, received: 0, written: 0, lastAck: 0, t0: Date.now(), failed: false, sink: null };
+      this._msg({ t: 'ack', id: meta.id, n: 0 }); // "ci sono": il mittente sa subito che qui i file si ricevono
       inc.chain = Promise.resolve().then(() => this.sinkFactory(meta)).then(s => { inc.sink = s; });
       inc.chain.catch(e => this._failIn(inc, e));
       this.emit('incoming', { ...meta, dir: 'in' });

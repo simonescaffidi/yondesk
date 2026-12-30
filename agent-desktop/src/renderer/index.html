@@ -16,6 +16,7 @@
   input{width:100%;padding:.6rem;border-radius:8px;border:1px solid var(--line);background:#05070f;color:var(--txt);font:600 1.1rem ui-monospace,monospace}
   button{padding:.55rem .9rem;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--txt);cursor:pointer;font-weight:600}
   button.primary{background:var(--brand);border-color:var(--brand);color:#06121f}
+  button:disabled{opacity:.5;cursor:not-allowed}
   button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
   .row{display:flex;gap:.5rem;align-items:center}
   .status{display:flex;align-items:center;gap:.5rem;font-size:.85rem;color:var(--muted);margin-top:.6rem}
@@ -32,6 +33,7 @@
   .tab.on{background:var(--brand);color:#06121f}
   .bk-tools{display:flex;gap:.4rem;margin-bottom:.6rem}
   .bk-tools input{font:500 .9rem system-ui;padding:.5rem}
+  .bk-tools button{white-space:nowrap;flex:none}
   .bk-group{font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:.7rem 0 .3rem}
   .bk{display:flex;align-items:center;gap:.5rem;padding:.45rem .5rem;border:1px solid var(--line);border-radius:9px;background:#05070f;margin-bottom:.35rem}
   .bk .on-dot{width:8px;height:8px;border-radius:50%;background:#4b5677;flex:none}
@@ -42,10 +44,28 @@
   .bk button{padding:.3rem .5rem;font-size:.8rem}
   .bk button.go{background:var(--brand);border-color:var(--brand);color:#06121f}
   .bk-empty{color:var(--muted);font-size:.85rem;text-align:center;padding:.8rem}
+  .bk-f{display:flex;align-items:center;gap:.35rem;padding:.35rem .45rem;border:1px solid var(--line);border-radius:9px;background:#0d1430;margin-bottom:.35rem}
+  .bk-f .tg{padding:.1rem .3rem;font-size:.8rem;background:transparent;border:none;color:var(--muted)}
+  .bk-f .on-dot{width:8px;height:8px;border-radius:50%;background:#4b5677;flex:none}
+  .bk-f .on-dot.on{background:var(--ok)}
+  .bk-f .meta{flex:1;min-width:0;cursor:pointer}
+  .bk-f .nm{font-weight:700;font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bk-f .nm::before{content:'📁 '}
+  .bk-f .sub{font-size:.72rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bk-f .acts{display:none;gap:.25rem}
+  .bk-f:hover .acts,.bk-f:focus-within .acts{display:flex}
+  .bk-f .acts button{padding:.2rem .4rem;font-size:.75rem}
+  .bk-f.drop,.bk.drop,.bk-group.drop,#bk-list.drop{outline:2px dashed var(--brand);outline-offset:1px}
+  .dragging{opacity:.45}
+  #bk-msg{color:var(--danger);font-size:.78rem;min-height:0;margin:-.3rem 0 .4rem}
+  #bk-msg:empty{display:none}
+  #bk-list{min-height:2rem}
   .bk-foot{display:flex;gap:.4rem;justify-content:flex-end;margin-top:.5rem}
   .bk-foot button{font-size:.78rem;padding:.35rem .6rem}
-  #bk-dlg input,#bk-dlg textarea{font:500 .95rem system-ui;margin-bottom:.6rem}
-  #bk-dlg textarea{width:100%;min-height:60px;padding:.5rem;border-radius:8px;border:1px solid var(--line);background:#05070f;color:var(--txt)}
+  #bk-dlg input,#bk-dlg textarea,#bf-dlg input,#bf-dlg textarea,#bf-dlg select{font:500 .95rem system-ui;margin-bottom:.6rem}
+  #bk-dlg textarea,#bf-dlg textarea{width:100%;min-height:60px;padding:.5rem;border-radius:8px;border:1px solid var(--line);background:#05070f;color:var(--txt)}
+  #bf-dlg select{width:100%;padding:.55rem;border-radius:8px;border:1px solid var(--line);background:#05070f;color:var(--txt)}
+  .hint{font-size:.72rem;color:var(--muted);margin:-.35rem 0 .6rem}
   .chk{display:flex;gap:.5rem;align-items:center;font-size:.85rem;margin:.2rem 0 .6rem}
   .chk input{width:auto}
 </style>
@@ -72,7 +92,8 @@
 
   <div class="card" id="bk-card">
     <label>Rubrica dispositivi</label>
-    <div class="bk-tools"><input id="bk-q" placeholder="Cerca per nome, cliente, ID, note"><button id="bk-add" title="Aggiungi dispositivo">＋</button></div>
+    <div class="bk-tools"><input id="bk-q" placeholder="Cerca per nome, cartella, ID, note"><button id="bk-add" title="Aggiungi PC">＋</button><button id="bk-addf" title="Nuova cartella (gruppo, sottogruppo, cliente)">📁＋</button></div>
+    <div id="bk-msg"></div>
     <div id="bk-list"></div>
     <div class="bk-foot"><button id="bk-import">Importa</button><button id="bk-export">Esporta</button></div>
   </div>
@@ -137,7 +158,8 @@
   <h3 style="margin-top:0" id="bk-title">Dispositivo</h3>
   <label>Nome</label><input id="bk-name" placeholder="PC reception">
   <label>ID</label><input id="bk-id" inputmode="numeric" placeholder="123 456 789">
-  <label>Cliente o gruppo</label><input id="bk-group" list="bk-groups" placeholder="Studio Rossi"><datalist id="bk-groups"></datalist>
+  <label>Cartella</label><input id="bk-folder" list="bk-folders" placeholder="Clienti > Studio Rossi" autocomplete="off" spellcheck="false"><datalist id="bk-folders"></datalist>
+  <p class="hint">Scegli dall'elenco o scrivi un percorso nuovo: con &gt; separi gruppo, sottogruppo e cliente. Vuoto = senza cartella.</p>
   <label>Note</label><textarea id="bk-notes" placeholder="Windows 11, stampante in rete…"></textarea>
   <label>Password (facoltativa)</label><input id="bk-pass" type="password" placeholder="per l'accesso non presidiato" autocomplete="off">
   <div class="chk" id="bk-clear-row" style="display:none"><input type="checkbox" id="bk-clear"><span>Elimina la password salvata</span></div>
@@ -146,8 +168,18 @@
   <div class="consent-row"><button id="bk-cancel">Annulla</button><button class="primary" id="bk-ok">Salva</button></div>
 </dialog>
 
+<dialog id="bf-dlg">
+  <h3 style="margin-top:0" id="bf-title">Cartella</h3>
+  <label>Nome</label><input id="bf-name" placeholder="Studio Rossi" autocomplete="off" spellcheck="false">
+  <label>Dentro</label><select id="bf-parent"></select>
+  <label>Note</label><textarea id="bf-notes" placeholder="Referente, telefono, indirizzo…"></textarea>
+  <p class="muted" id="bf-err" style="color:var(--danger)"></p>
+  <div class="consent-row"><button id="bf-cancel">Annulla</button><button class="primary" id="bf-ok">Salva</button></div>
+</dialog>
+
 <script src="./yondesk.js"></script>
 <script src="./xfer-ui.js"></script>
+<script src="./book-tree.js"></script>
 <script src="./book-ui.js"></script>
 <script src="./agent.js"></script>
 </body>

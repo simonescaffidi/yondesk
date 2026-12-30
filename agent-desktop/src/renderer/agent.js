@@ -94,7 +94,9 @@
     peer.on('closed', () => endSession());
     peer.createChannel('ctrl', { ordered: true }); // l'host apre i canali: l'operatore risponde soltanto
     $('#xfer-list').textContent = '';
-    xui = window.YondeskXfer.attach(window.YondeskXfer.make(peer.createChannel('file', { ordered: true }), peer, () => mode === 'control'), $('#xfer-list'));
+    $('#xfer-send').disabled = false;
+    const silent = (s) => { $('#xfer-send').disabled = s; };
+    xui = window.YondeskXfer.attach(window.YondeskXfer.make(peer.createChannel('file', { ordered: true }), peer, () => mode === 'control', cfg.noReplyMs || 0), $('#xfer-list'), null, silent);
     sig.send({ type: 'accept', sessionId: m.sessionId, mode: md });
     await peer.addStream(stream, 'balanced');
 
